@@ -1,0 +1,14 @@
+version: 2
+updates:
+  # Maintain dependencies for GitHub Actions
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "friday"
+      time: "06:12"
+      timezone: "Asia/Tokyo"
+    groups:
+      workflow:
+        patterns:
+          - "*"
