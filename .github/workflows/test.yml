@@ -19,8 +19,7 @@ jobs:
       - name: Install modules from PSGallery (pwsh)
         shell: pwsh
         run: |
-          Set-PSResourceRepository PSGallery -Trusted
-          Install-PSResource pslrm -Prerelease -Quiet -Reinstall -Scope CurrentUser
+          ./scripts/Initialize-PSResourceRepository.ps1
           Restore-PSLResource
 
       - name: Execute All Tests
