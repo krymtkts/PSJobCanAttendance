@@ -17,7 +17,7 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Update lockfile and create pull request
-        uses: krymtkts/pslrm-bump-action@v0.0.1
+        uses: krymtkts/pslrm-bump-action@v0.0.4
         with:
           # NOTE: GITHUB_TOKEN cannot invoke GitHub Actions workflows. If you want to trigger workflows, close and reopen the pull request after it's created.
           github-token: ${{ secrets.GITHUB_TOKEN }}
