@@ -16,6 +16,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.1
 
+      - name: Verify workflow dependencies
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh extension install github/gh-actions-lock
+          gh actions-lock --verify
+
       - name: Install modules from PSGallery (pwsh)
         shell: pwsh
         run: |
