@@ -22,6 +22,8 @@ Task Lint {
 }
 
 Task Test {
-    'Test is running!'
-    # TODO: add Pester tests
+    $result = Invoke-Pester -Path (Join-Path $PSScriptRoot 'tests') -PassThru
+    if ($result.Result -ne 'Passed' -or $result.TotalCount -eq 0) {
+        throw 'Pester did not run and pass any tests, or the test run failed.'
+    }
 }

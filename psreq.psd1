@@ -1,4 +1,7 @@
 @{
+    Pester = @{
+        Repository = 'PSGallery'
+    }
     Psake = @{
         Repository = 'PSGallery'
     }
