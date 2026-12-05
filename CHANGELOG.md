@@ -1,0 +1,50 @@
+# Changelog
+
+This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
+
+## [Unreleased]
+
+### Changed
+
+- Attendance edits use the punch date by default. Use `-AfterMidnight` to assign a punch to the previous workday.
+
+## [1.2.0] - 2025-03-02
+
+### Changed
+
+- Use 30-hour notation for clock-outs and breaks before 06:00.
+- Accept `Hour` and `Minute` from pipeline input in `New-JobCanAttendanceRecord`.
+
+## [1.1.0] - 2024-12-21
+
+### Added
+
+- Support Windows PowerShell 5.1.
+- Add commands to list dates in a month and create attendance records for batch edits.
+
+## [1.0.2] - 2023-08-12
+
+### Changed
+
+- Display attendance times without forcing a locale.
+
+## [1.0.1] - 2022-11-05
+
+### Fixed
+
+- Remove stray debug output.
+
+## [1.0.0] - 2022-11-04
+
+### Added
+
+- Record clock-ins and clock-outs, edit punches, and list attendance.
+
+---
+
+[Unreleased]: https://github.com/krymtkts/PSJobCanAttendance/compare/v1.2.0...main
+[1.2.0]: https://github.com/krymtkts/PSJobCanAttendance/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/krymtkts/PSJobCanAttendance/compare/v1.0.2...v1.1.0
+[1.0.2]: https://github.com/krymtkts/PSJobCanAttendance/compare/v1.0.1...v1.0.2
+[1.0.1]: https://github.com/krymtkts/PSJobCanAttendance/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/krymtkts/PSJobCanAttendance/tree/v1.0.0
