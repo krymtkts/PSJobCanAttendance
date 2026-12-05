@@ -32,6 +32,24 @@ Describe 'New-JobCanAttendanceRecord' {
 }
 
 Describe 'ConvertTo-30HourSystemDateTime' {
+    It 'keeps an early-morning clock-in on the same day' {
+        InModuleScope PSJobCanAttendance {
+            $result = ConvertTo-30HourSystemDateTime -RecordTime ([datetime]::new(2026, 11, 25, 2, 45, 0)) -TimeRecordEvent work_start
+
+            [datetime]::new($result.Year, $result.Month, $result.Day) | Should -Be ([datetime]::new(2026, 11, 25))
+            $result.Time | Should -Be '0245'
+        }
+    }
+
+    It 'converts an early-morning break start to the previous day' {
+        InModuleScope PSJobCanAttendance {
+            $result = ConvertTo-30HourSystemDateTime -RecordTime ([datetime]::new(2026, 11, 25, 4, 0, 0)) -TimeRecordEvent rest_start
+
+            [datetime]::new($result.Year, $result.Month, $result.Day) | Should -Be ([datetime]::new(2026, 11, 24))
+            $result.Time | Should -Be '2800'
+        }
+    }
+
     It 'converts a 05:59 clock-out to 29:59 on the last day of the previous month' {
         InModuleScope PSJobCanAttendance {
             $result = ConvertTo-30HourSystemDateTime -RecordTime ([datetime]::new(2025, 3, 1, 5, 59, 0)) -TimeRecordEvent work_end
