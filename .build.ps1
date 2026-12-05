@@ -1,14 +1,29 @@
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingCmdletAliases', 'Task',
     Justification = 'Task is the Invoke-Build alias for declaring build tasks.')]
+[CmdletBinding(DefaultParameterSetName = 'Default')]
 param (
-    [Parameter(Position = 0)]
+    [Parameter(Position = 0, ParameterSetName = 'Default')]
+    [Parameter(Position = 0, ParameterSetName = 'Publish')]
     [string[]]
-    $Tasks = @('TestAll')
+    $Tasks = @('TestAll'),
+
+    [Parameter(Mandatory, ParameterSetName = 'Publish')]
+    [switch]
+    $PushToGallery,
+
+    [Parameter(Mandatory, ParameterSetName = 'Publish')]
+    [ValidateNotNull()]
+    [securestring]
+    $ApiKey
 )
 
 if ($MyInvocation.InvocationName -ne '.') {
     try {
-        Invoke-PSLResource -Path $PSScriptRoot -CommandName 'Invoke-Build' -ArgumentTokens @($Tasks, $PSCommandPath)
+        $invokeBuildArguments = @($Tasks, $PSCommandPath)
+        if ($PushToGallery) {
+            $invokeBuildArguments += '-PushToGallery', '-ApiKey', $ApiKey
+        }
+        Invoke-PSLResource -Path $PSScriptRoot -CommandName 'Invoke-Build' -ArgumentTokens $invokeBuildArguments
         exit 0
     }
     catch {
@@ -79,4 +94,18 @@ Task Import Stage, {
 
 Task ReleaseTestAll Import, {
     Invoke-TestTask -ManifestPath $PublishModuleManifest
+}
+
+Task Release ReleaseTestAll, {
+    Get-PSResourceRepository -Name PSGallery | Out-Null
+    $publishParameters = @{
+        Path = $ModulePublishPath
+        Repository = 'PSGallery'
+        WhatIf = -not $PushToGallery
+    }
+    if ($PushToGallery) {
+        Set-PSResourceRepository -Name PSGallery -Trusted -ApiVersion V2
+        $publishParameters.ApiKey = [pscredential]::new('PSGallery', $ApiKey).GetNetworkCredential().Password
+    }
+    Publish-PSResource @publishParameters
 }
