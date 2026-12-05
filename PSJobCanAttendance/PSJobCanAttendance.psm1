@@ -452,6 +452,8 @@ function ConvertTo-AttendanceEditDateTime {
 }
 
 function New-AttendanceEditRequestBody {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'Only constructs a request body in memory.')]
     param (
         [Parameter(Mandatory)]
         [ValidateSet('work_start', 'work_end', 'rest_start', 'rest_end')]

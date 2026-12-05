@@ -1,3 +1,5 @@
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingCmdletAliases', 'Task',
+    Justification = 'Task is the Invoke-Build alias for declaring build tasks.')]
 param (
     [Parameter(Position = 0)]
     [string[]]
