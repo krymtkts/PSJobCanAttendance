@@ -537,7 +537,6 @@ function Edit-TimeRecord {
             ValueFromPipeline,
             ValueFromPipelineByPropertyName
         )]
-        [ValidateNotNullOrEmpty()]
         [DateTime]
         $RecordTime,
         [Parameter()]
