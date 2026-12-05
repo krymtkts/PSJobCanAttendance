@@ -35,6 +35,8 @@ if ($MyInvocation.InvocationName -ne '.') {
 $ErrorActionPreference = 'Stop'
 $ModuleSrcPath = Join-Path $PSScriptRoot 'PSJobCanAttendance'
 $ModuleManifestPath = Join-Path $ModuleSrcPath 'PSJobCanAttendance.psd1'
+$ChangelogPath = Join-Path $PSScriptRoot 'CHANGELOG.md'
+$FullChangelogUrl = 'https://github.com/krymtkts/PSJobCanAttendance/blob/main/CHANGELOG.md'
 $ModuleScriptPath = Join-Path $ModuleSrcPath 'PSJobCanAttendance.psm1'
 $ModulePublishPath = Join-Path $PSScriptRoot 'publish/PSJobCanAttendance'
 $PublishModuleManifest = Join-Path $ModulePublishPath 'PSJobCanAttendance.psd1'
@@ -94,6 +96,12 @@ Task Import Stage, {
 
 Task ReleaseTestAll Import, {
     Invoke-TestTask -ManifestPath $PublishModuleManifest
+}
+
+Task ReleaseNotes {
+    $version = (Import-PowerShellDataFile -LiteralPath $ModuleManifestPath).ModuleVersion
+    $releaseNotes = Get-KeepAChangelogManifestReleaseNotes -Path $ChangelogPath -Version $version -FullChangelogUrl $FullChangelogUrl
+    Set-KeepAChangelogManifestReleaseNotes -ManifestPath $ModuleManifestPath -ReleaseNotes $releaseNotes
 }
 
 Task Release ReleaseTestAll, {
