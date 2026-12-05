@@ -68,3 +68,38 @@ Describe 'ConvertTo-30HourSystemDateTime' {
         }
     }
 }
+
+Describe 'New-AttendanceEditRequestBody' {
+    It 'builds the complete POST body for a break start with notice <NoticeCase>' -TestCases @(
+        @{ NoticeCase = 'provided'; Notice = 'Test notice' }
+        @{ NoticeCase = 'empty'; Notice = '' }
+    ) {
+        InModuleScope PSJobCanAttendance -Parameters @{ ExpectedNotice = $Notice } {
+            $params = @{
+                RecordTime = [datetime]::new(2026, 11, 25, 4, 0, 0)
+                TimeRecordEvent = 'rest_start'
+                Token = 'test-token'
+                ClientId = '12'
+                EmployeeId = '34'
+                AditGroupId = '10'
+                Notice = $ExpectedNotice
+            }
+            $body = New-AttendanceEditRequestBody @params
+
+            $body | Should -BeOfType ([hashtable])
+            $body.Count | Should -Be 12
+            $body['token'] | Should -BeExactly 'test-token'
+            $body['year'] | Should -Be 2026
+            $body['month'] | Should -Be 11
+            $body['day'] | Should -Be 24
+            $body['client_id'] | Should -BeExactly '12'
+            $body['employee_id'] | Should -BeExactly '34'
+            $body['adit_item'] | Should -BeExactly 'rest_start'
+            $body['delete_minutes'] | Should -BeExactly ''
+            $body['time'] | Should -BeExactly '2800'
+            $body['group_id'] | Should -BeExactly '10'
+            $body['notice'] | Should -BeExactly $ExpectedNotice
+            $body['_'] | Should -BeExactly ''
+        }
+    }
+}
