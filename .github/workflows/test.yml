@@ -32,6 +32,4 @@ jobs:
 
       - name: Execute All Tests
         shell: pwsh
-        run: |
-          Invoke-PSLResource Invoke-Psake '-taskList','TestAll' | Tee-Object -Variable result
-          if (-not $result[-1].Success) { exit 1 }
+        run: ./.build.ps1 TestAll
