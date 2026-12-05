@@ -473,6 +473,54 @@ function ConvertTo-30HourSystemDateTime() {
     }
 }
 
+function New-AttendanceEditRequestBody {
+    param (
+        [Parameter(Mandatory)]
+        [ValidateSet('work_start', 'work_end', 'rest_start', 'rest_end')]
+        [string]
+        $TimeRecordEvent,
+        [Parameter(Mandatory)]
+        [datetime]
+        $RecordTime,
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]
+        $Token,
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]
+        $ClientId,
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]
+        $EmployeeId,
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]
+        $AditGroupId,
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string]
+        $Notice
+    )
+
+    $recTime = ConvertTo-30HourSystemDateTime -TimeRecordEvent $TimeRecordEvent -RecordTime $RecordTime
+    @{
+        'token' = $Token
+        'year' = $recTime.Year
+        'month' = $recTime.Month
+        'day' = $recTime.Day
+        'client_id' = $ClientId
+        'employee_id' = $EmployeeId
+        'adit_item' = $TimeRecordEvent
+        'delete_minutes' = ''
+        'time' = $recTime.Time
+        'group_id' = $AditGroupId
+        'notice' = $Notice
+        '_' = '' # ?
+    }
+}
+
 function Edit-TimeRecord {
     [CmdletBinding()]
     param (
@@ -528,21 +576,16 @@ function Edit-TimeRecord {
 
     process {
         $TimeRecorder = 'https://ssl.jobcan.jp/employee/adit/insert'
-        $recTime = ConvertTo-30HourSystemDateTime -TimeRecordEvent $TimeRecordEvent -RecordTime $RecordTime
-        $Body = @{
-            'token' = $Token
-            'year' = $recTime.Year
-            'month' = $recTime.Month
-            'day' = $recTime.Day
-            'client_id' = $ClientId
-            'employee_id' = $EmployeeId
-            'adit_item' = $TimeRecordEvent
-            'delete_minutes' = ''
-            'time' = $recTime.Time
-            'group_id' = $AditGroupId
-            'notice' = $Notice
-            '_' = '' # ?
+        $BodyParams = @{
+            TimeRecordEvent = $TimeRecordEvent
+            RecordTime = $RecordTime
+            Token = $Token
+            ClientId = $ClientId
+            EmployeeId = $EmployeeId
+            AditGroupId = $AditGroupId
+            Notice = $Notice
         }
+        $Body = New-AttendanceEditRequestBody @BodyParams
         $RecordParams = @{
             Method = 'Post'
             Uri = $TimeRecorder
@@ -553,7 +596,7 @@ function Edit-TimeRecord {
         Write-Verbose ($Body | Out-String)
         try {
             $Res = Invoke-WebRequest @RecordParams
-            Write-Host "Succeed to send time record. $TimeRecordEvent $($recTime.Year)-$($recTime.Month)-$($recTime.Day) $($recTime.Time)"
+            Write-Host "Succeed to send time record. $TimeRecordEvent $($Body.year)-$($Body.month)-$($Body.day) $($Body.time)"
         }
         catch {
             Write-Error "Failed to send time record. $TimeRecorder. $TimeRecordEvent"
