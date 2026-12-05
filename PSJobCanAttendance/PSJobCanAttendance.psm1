@@ -426,50 +426,28 @@ function Send-TimeRecord {
     }
 }
 
-function ConvertTo-30HourSystemDateTime() {
-    [CmdletBinding()]
+function ConvertTo-AttendanceEditDateTime {
     param (
-        [Parameter(Mandatory,
-            ValueFromPipelineByPropertyName)]
-        [ValidateSet('work_start', 'work_end', 'rest_start', 'rest_end')]
-        $TimeRecordEvent,
-        [Parameter(Mandatory,
-            Position = 0,
-            ValueFromPipeline,
-            ValueFromPipelineByPropertyName
-        )]
-        [ValidateNotNullOrEmpty()]
-        [DateTime]
-        $RecordTime
+        [Parameter(Mandatory)]
+        [datetime]
+        $RecordTime,
+        [switch]
+        $AfterMidnight
     )
-    process {
-        # NOTE: JobCan uses a 48-hour system.
-        # NOTE: However, PSJobCanAttendance converts to a 30-hour system for human-health and simplicity.
-        # NOTE: Also, start times do not require conversion.
-        # NOTE: Converting shifts that start before 06:00 would cause logical inconsistencies.
-        if ($TimeRecordEvent -eq 'work_start') {
-            [PSCustomObject]@{
-                Year = $RecordTime.Year
-                Month = $RecordTime.Month
-                Day = $RecordTime.Day
-                Time = $RecordTime.ToString('HHmm')
-            }
-        }
-        else {
-            $reqDate = $RecordTime
-            $reqHour = $RecordTime.Hour
-            if ($RecordTime.Hour -lt 6) {
-                $reqDate = $RecordTime.AddDays(-1)
-                $reqHour += 24
-            }
 
-            [PSCustomObject]@{
-                Year = $reqDate.Year
-                Month = $reqDate.Month
-                Day = $reqDate.Day
-                Time = ('{0:D2}{1:D2}' -f $reqHour, $RecordTime.Minute)
-            }
-        }
+    $workDate = $RecordTime.Date
+    $hour = $RecordTime.Hour
+    if ($AfterMidnight) {
+        $workDate = $workDate.AddDays(-1)
+        # NOTE: JobCan uses a 48-hour clock for workday records.
+        # NOTE: Adding 24 hours keeps the same clock time on the previous workday (04:00 becomes 28:00).
+        $hour += 24
+    }
+    [PSCustomObject]@{
+        Year = $workDate.Year
+        Month = $workDate.Month
+        Day = $workDate.Day
+        Time = ('{0:D2}{1:D2}' -f $hour, $RecordTime.Minute)
     }
 }
 
@@ -501,10 +479,12 @@ function New-AttendanceEditRequestBody {
         [Parameter(Mandatory)]
         [AllowEmptyString()]
         [string]
-        $Notice
+        $Notice,
+        [switch]
+        $AfterMidnight
     )
 
-    $recTime = ConvertTo-30HourSystemDateTime -TimeRecordEvent $TimeRecordEvent -RecordTime $RecordTime
+    $recTime = ConvertTo-AttendanceEditDateTime -RecordTime $RecordTime -AfterMidnight:$AfterMidnight
     @{
         'token' = $Token
         'year' = $recTime.Year
@@ -541,7 +521,10 @@ function Edit-TimeRecord {
         $RecordTime,
         [Parameter()]
         [string]
-        $Notice = ''
+        $Notice = '',
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [switch]
+        $AfterMidnight
     )
 
     begin {
@@ -583,6 +566,7 @@ function Edit-TimeRecord {
             EmployeeId = $EmployeeId
             AditGroupId = $AditGroupId
             Notice = $Notice
+            AfterMidnight = $AfterMidnight
         }
         $Body = New-AttendanceEditRequestBody @BodyParams
         $RecordParams = @{
@@ -749,7 +733,10 @@ function Edit-JobCanAttendance {
         $RecordTime,
         [Parameter()]
         [string]
-        $Notice = ''
+        $Notice = '',
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [switch]
+        $AfterMidnight
     )
     begin {
         Write-Host 'start editing.'
@@ -765,6 +752,7 @@ function Edit-JobCanAttendance {
         $RecordTime | ForEach-Object { [PSCustomObject]@{
                 TimeRecordEvent = $TimeRecordEvent
                 RecordTime = $_
+                AfterMidnight = [bool]$AfterMidnight
             }
         } | Edit-TimeRecord @Params
         $Completed = $true
@@ -874,7 +862,10 @@ function New-JobCanAttendanceRecord {
         )]
         [ValidateNotNull()]
         [int]
-        $Minute
+        $Minute,
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [switch]
+        $AfterMidnight
     )
     process {
         # NOTE: use redundant syntax to support Windows PowerShell.
@@ -883,6 +874,7 @@ function New-JobCanAttendanceRecord {
         [PSCustomObject]@{
             TimeRecordEvent = $TimeRecordEvent
             RecordTime = Get-Date -Date $Date -Hour $h -Minute $m -Second 0
+            AfterMidnight = [bool]$AfterMidnight
         }
     }
 }

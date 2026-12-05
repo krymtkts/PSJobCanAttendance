@@ -20,6 +20,7 @@ Describe 'New-JobCanAttendanceRecord' {
 
         $record.TimeRecordEvent | Should -Be 'work_start'
         $record.RecordTime | Should -Be ([datetime]::new(2024, 2, 1, 8, 15, 0))
+        $record.AfterMidnight | Should -BeFalse
     }
 
     It 'uses the supplied hour and minute, including an explicit zero minute' {
@@ -29,52 +30,56 @@ Describe 'New-JobCanAttendanceRecord' {
         $record.TimeRecordEvent | Should -Be 'rest_start'
         $record.RecordTime | Should -Be ([datetime]::new(2024, 2, 1, 9, 0, 0))
     }
+
+    It 'preserves the previous-day flag without shifting the record time' {
+        $date = [datetime]::new(2026, 11, 25, 4, 0, 0)
+        $record = $date | New-JobCanAttendanceRecord -TimeRecordEvent rest_start -AfterMidnight
+
+        $record.RecordTime | Should -Be $date
+        $record.AfterMidnight | Should -BeTrue
+    }
 }
 
-Describe 'ConvertTo-30HourSystemDateTime' {
-    It 'keeps an early-morning clock-in on the same day' {
+Describe 'ConvertTo-AttendanceEditDateTime' {
+    It 'keeps an early-morning time on the same day by default' {
         InModuleScope PSJobCanAttendance {
-            $result = ConvertTo-30HourSystemDateTime -RecordTime ([datetime]::new(2026, 11, 25, 2, 45, 0)) -TimeRecordEvent work_start
+            $result = ConvertTo-AttendanceEditDateTime -RecordTime ([datetime]::new(2026, 11, 25, 4, 0, 0))
 
             [datetime]::new($result.Year, $result.Month, $result.Day) | Should -Be ([datetime]::new(2026, 11, 25))
-            $result.Time | Should -Be '0245'
+            $result.Time | Should -Be '0400'
         }
     }
 
-    It 'converts an early-morning break start to the previous day' {
+    It 'converts 05:59 to 29:59 on the last day of the previous month when requested' {
         InModuleScope PSJobCanAttendance {
-            $result = ConvertTo-30HourSystemDateTime -RecordTime ([datetime]::new(2026, 11, 25, 4, 0, 0)) -TimeRecordEvent rest_start
-
-            [datetime]::new($result.Year, $result.Month, $result.Day) | Should -Be ([datetime]::new(2026, 11, 24))
-            $result.Time | Should -Be '2800'
-        }
-    }
-
-    It 'converts a 05:59 clock-out to 29:59 on the last day of the previous month' {
-        InModuleScope PSJobCanAttendance {
-            $result = ConvertTo-30HourSystemDateTime -RecordTime ([datetime]::new(2025, 3, 1, 5, 59, 0)) -TimeRecordEvent work_end
+            $result = ConvertTo-AttendanceEditDateTime -RecordTime ([datetime]::new(2025, 3, 1, 5, 59, 0)) -AfterMidnight
 
             [datetime]::new($result.Year, $result.Month, $result.Day) | Should -Be ([datetime]::new(2025, 2, 28))
             $result.Time | Should -Be '2959'
         }
     }
 
-    It 'keeps a 06:00 clock-out on the same day' {
+    It 'also honors an explicit previous day after 06:00' {
         InModuleScope PSJobCanAttendance {
-            $result = ConvertTo-30HourSystemDateTime -RecordTime ([datetime]::new(2025, 3, 1, 6, 0, 0)) -TimeRecordEvent work_end
+            $result = ConvertTo-AttendanceEditDateTime -RecordTime ([datetime]::new(2025, 3, 1, 7, 30, 0)) -AfterMidnight
 
-            [datetime]::new($result.Year, $result.Month, $result.Day) | Should -Be ([datetime]::new(2025, 3, 1))
-            $result.Time | Should -Be '0600'
+            [datetime]::new($result.Year, $result.Month, $result.Day) | Should -Be ([datetime]::new(2025, 2, 28))
+            $result.Time | Should -Be '3130'
         }
     }
 }
 
 Describe 'New-AttendanceEditRequestBody' {
-    It 'builds the complete POST body for a break start with notice <NoticeCase>' -TestCases @(
-        @{ NoticeCase = 'provided'; Notice = 'Test notice' }
-        @{ NoticeCase = 'empty'; Notice = '' }
+    It 'builds the complete POST body for a break start on <Workday>' -TestCases @(
+        @{ Workday = 'the same day'; Notice = ''; AfterMidnight = $false; Day = 25; Time = '0400' }
+        @{ Workday = 'the previous day'; Notice = 'Test notice'; AfterMidnight = $true; Day = 24; Time = '2800' }
     ) {
-        InModuleScope PSJobCanAttendance -Parameters @{ ExpectedNotice = $Notice } {
+        InModuleScope PSJobCanAttendance -Parameters @{
+            ExpectedNotice = $Notice
+            AfterMidnight = $AfterMidnight
+            ExpectedDay = $Day
+            ExpectedTime = $Time
+        } {
             $params = @{
                 RecordTime = [datetime]::new(2026, 11, 25, 4, 0, 0)
                 TimeRecordEvent = 'rest_start'
@@ -84,6 +89,9 @@ Describe 'New-AttendanceEditRequestBody' {
                 AditGroupId = '10'
                 Notice = $ExpectedNotice
             }
+            if ($AfterMidnight) {
+                $params.AfterMidnight = $true
+            }
             $body = New-AttendanceEditRequestBody @params
 
             $body | Should -BeOfType ([hashtable])
@@ -91,12 +99,12 @@ Describe 'New-AttendanceEditRequestBody' {
             $body['token'] | Should -BeExactly 'test-token'
             $body['year'] | Should -Be 2026
             $body['month'] | Should -Be 11
-            $body['day'] | Should -Be 24
+            $body['day'] | Should -Be $ExpectedDay
             $body['client_id'] | Should -BeExactly '12'
             $body['employee_id'] | Should -BeExactly '34'
             $body['adit_item'] | Should -BeExactly 'rest_start'
             $body['delete_minutes'] | Should -BeExactly ''
-            $body['time'] | Should -BeExactly '2800'
+            $body['time'] | Should -BeExactly $ExpectedTime
             $body['group_id'] | Should -BeExactly '10'
             $body['notice'] | Should -BeExactly $ExpectedNotice
             $body['_'] | Should -BeExactly ''
