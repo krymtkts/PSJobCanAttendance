@@ -1,4 +1,7 @@
 @{
+    InvokeBuild = @{
+        Repository = 'PSGallery'
+    }
     Pester = @{
         Repository = 'PSGallery'
     }
