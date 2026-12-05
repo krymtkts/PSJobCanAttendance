@@ -1,5 +1,10 @@
+param (
+    [string] $ModuleManifestPath = (Join-Path $PSScriptRoot '../PSJobCanAttendance/PSJobCanAttendance.psd1')
+)
+
 BeforeAll {
-    Import-Module "$PSScriptRoot/../PSJobCanAttendance/PSJobCanAttendance.psd1" -ErrorAction Stop
+    Get-Module -Name PSJobCanAttendance | Remove-Module -Force
+    Import-Module -Name $ModuleManifestPath -Force -ErrorAction Stop
 }
 
 Describe 'Get-DaysInMonth' {

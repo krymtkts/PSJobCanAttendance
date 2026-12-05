@@ -19,6 +19,10 @@ if ($MyInvocation.InvocationName -ne '.') {
 
 $ErrorActionPreference = 'Stop'
 $ModuleSrcPath = Join-Path $PSScriptRoot 'PSJobCanAttendance'
+$ModuleManifestPath = Join-Path $ModuleSrcPath 'PSJobCanAttendance.psd1'
+$ModuleScriptPath = Join-Path $ModuleSrcPath 'PSJobCanAttendance.psm1'
+$ModulePublishPath = Join-Path $PSScriptRoot 'publish/PSJobCanAttendance'
+$PublishModuleManifest = Join-Path $ModulePublishPath 'PSJobCanAttendance.psd1'
 $ScriptAnalyzerSettingsPath = Join-Path $PSScriptRoot 'PSScriptAnalyzerSettings.psd1'
 $TestsPath = Join-Path $PSScriptRoot 'tests'
 
@@ -37,9 +41,42 @@ Task Lint {
     }
 }
 
-Task Test {
-    $result = Invoke-Pester -Path $TestsPath -PassThru
+function Invoke-TestTask {
+    param (
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]
+        $ManifestPath
+    )
+
+    $container = New-PesterContainer -Path $TestsPath -Data @{ ModuleManifestPath = $ManifestPath }
+    $result = Invoke-Pester -Container $container -PassThru
     if ($result.Result -ne 'Passed' -or $result.TotalCount -eq 0) {
         throw 'Pester did not run and pass any tests, or the test run failed.'
     }
+}
+
+Task Test {
+    Invoke-TestTask -ManifestPath $ModuleManifestPath
+}
+
+Task Stage {
+    if (Test-Path -LiteralPath $ModulePublishPath) {
+        $existingPath = (Resolve-Path -LiteralPath $ModulePublishPath).Path
+        if ($existingPath -ne [IO.Path]::GetFullPath($ModulePublishPath)) {
+            throw "Unexpected staging path: $existingPath"
+        }
+        Remove-Item -LiteralPath $existingPath -Recurse -Force
+    }
+    New-Item -ItemType Directory -Path $ModulePublishPath -Force | Out-Null
+    Copy-Item -LiteralPath $ModuleManifestPath, $ModuleScriptPath -Destination $ModulePublishPath
+}
+
+Task Import Stage, {
+    Test-ModuleManifest -Path $PublishModuleManifest | Out-Null
+    Import-Module -Name $PublishModuleManifest -Force
+}
+
+Task ReleaseTestAll Import, {
+    Invoke-TestTask -ManifestPath $PublishModuleManifest
 }
