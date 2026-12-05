@@ -1,8 +1,8 @@
 @{
-    Pester = @{
+    InvokeBuild = @{
         Repository = 'PSGallery'
     }
-    Psake = @{
+    Pester = @{
         Repository = 'PSGallery'
     }
     PSScriptAnalyzer = @{
