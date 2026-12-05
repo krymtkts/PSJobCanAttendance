@@ -8,4 +8,7 @@
     PSScriptAnalyzer = @{
         Repository = 'PSGallery'
     }
+    PSKeepAChangelogTools = @{
+        Repository = 'PSGallery'
+    }
 }
