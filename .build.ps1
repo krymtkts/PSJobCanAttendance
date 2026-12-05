@@ -14,12 +14,20 @@ param (
     [Parameter(Mandatory, ParameterSetName = 'Publish')]
     [ValidateNotNull()]
     [securestring]
-    $ApiKey
+    $ApiKey,
+
+    [Parameter()]
+    [ValidateNotNullOrEmpty()]
+    [string]
+    $ReleaseTag
 )
 
 if ($MyInvocation.InvocationName -ne '.') {
     try {
         $invokeBuildArguments = @($Tasks, $PSCommandPath)
+        if ($PSBoundParameters.ContainsKey('ReleaseTag')) {
+            $invokeBuildArguments += '-ReleaseTag', $ReleaseTag
+        }
         if ($PushToGallery) {
             $invokeBuildArguments += '-PushToGallery', '-ApiKey', $ApiKey
         }
@@ -104,7 +112,24 @@ Task ReleaseNotes {
     Set-KeepAChangelogManifestReleaseNotes -ManifestPath $ModuleManifestPath -ReleaseNotes $releaseNotes
 }
 
-Task Release ReleaseTestAll, {
+Task ValidateReleaseMetadata {
+    $metadata = @{
+        Path = $ChangelogPath
+        Version = (Import-PowerShellDataFile -LiteralPath $ModuleManifestPath).ModuleVersion
+    }
+    if ($ReleaseTag) {
+        if ([string]::IsNullOrWhiteSpace($ReleaseTag)) {
+            throw '-ReleaseTag must contain a tag name.'
+        }
+        $metadata.ReleaseTag = $ReleaseTag
+    }
+    elseif ($PushToGallery) {
+        throw '-ReleaseTag is required when -PushToGallery is specified.'
+    }
+    Assert-KeepAChangelogReleaseMetadata @metadata
+}
+
+Task Release ValidateReleaseMetadata, ReleaseTestAll, {
     Get-PSResourceRepository -Name PSGallery | Out-Null
     $publishParameters = @{
         Path = $ModulePublishPath
