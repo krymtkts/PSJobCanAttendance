@@ -14,12 +14,20 @@ param (
     [Parameter(Mandatory, ParameterSetName = 'Publish')]
     [ValidateNotNull()]
     [securestring]
-    $ApiKey
+    $ApiKey,
+
+    [Parameter()]
+    [ValidateNotNullOrEmpty()]
+    [string]
+    $ReleaseTag
 )
 
 if ($MyInvocation.InvocationName -ne '.') {
     try {
         $invokeBuildArguments = @($Tasks, $PSCommandPath)
+        if ($PSBoundParameters.ContainsKey('ReleaseTag')) {
+            $invokeBuildArguments += '-ReleaseTag', $ReleaseTag
+        }
         if ($PushToGallery) {
             $invokeBuildArguments += '-PushToGallery', '-ApiKey', $ApiKey
         }
@@ -35,6 +43,8 @@ if ($MyInvocation.InvocationName -ne '.') {
 $ErrorActionPreference = 'Stop'
 $ModuleSrcPath = Join-Path $PSScriptRoot 'PSJobCanAttendance'
 $ModuleManifestPath = Join-Path $ModuleSrcPath 'PSJobCanAttendance.psd1'
+$ChangelogPath = Join-Path $PSScriptRoot 'CHANGELOG.md'
+$FullChangelogUrl = 'https://github.com/krymtkts/PSJobCanAttendance/blob/main/CHANGELOG.md'
 $ModuleScriptPath = Join-Path $ModuleSrcPath 'PSJobCanAttendance.psm1'
 $ModulePublishPath = Join-Path $PSScriptRoot 'publish/PSJobCanAttendance'
 $PublishModuleManifest = Join-Path $ModulePublishPath 'PSJobCanAttendance.psd1'
@@ -96,7 +106,30 @@ Task ReleaseTestAll Import, {
     Invoke-TestTask -ManifestPath $PublishModuleManifest
 }
 
-Task Release ReleaseTestAll, {
+Task ReleaseNotes {
+    $version = (Import-PowerShellDataFile -LiteralPath $ModuleManifestPath).ModuleVersion
+    $releaseNotes = Get-KeepAChangelogManifestReleaseNotes -Path $ChangelogPath -Version $version -FullChangelogUrl $FullChangelogUrl
+    Set-KeepAChangelogManifestReleaseNotes -ManifestPath $ModuleManifestPath -ReleaseNotes $releaseNotes
+}
+
+Task ValidateReleaseMetadata {
+    $metadata = @{
+        Path = $ChangelogPath
+        Version = (Import-PowerShellDataFile -LiteralPath $ModuleManifestPath).ModuleVersion
+    }
+    if ($ReleaseTag) {
+        if ([string]::IsNullOrWhiteSpace($ReleaseTag)) {
+            throw '-ReleaseTag must contain a tag name.'
+        }
+        $metadata.ReleaseTag = $ReleaseTag
+    }
+    elseif ($PushToGallery) {
+        throw '-ReleaseTag is required when -PushToGallery is specified.'
+    }
+    Assert-KeepAChangelogReleaseMetadata @metadata
+}
+
+Task Release ValidateReleaseMetadata, ReleaseTestAll, {
     Get-PSResourceRepository -Name PSGallery | Out-Null
     $publishParameters = @{
         Path = $ModulePublishPath
