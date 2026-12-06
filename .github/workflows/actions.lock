@@ -6,6 +6,8 @@ workflows:
     '.github/workflows/pslrm.yml':
         - 'actions/checkout@v7.0.1'
         - 'krymtkts/pslrm-bump-action@v0.0.4'
+    '.github/workflows/release.yml':
+        - 'actions/checkout@v7.0.1'
     '.github/workflows/test.yml':
         - 'actions/checkout@v7.0.1'
 dependencies:
