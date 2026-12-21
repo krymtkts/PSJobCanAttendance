@@ -97,6 +97,40 @@ function Get-DateForDisplay {
 }
 
 
+function Invoke-JobCanLoginRequest {
+    param([hashtable] $Request)
+
+    try {
+        $response = Invoke-WebRequest @Request
+    }
+    catch {
+        # NOTE: The response body in a web exception may contain credentials or tokens.
+        throw "JobCan sign-in request failed ($($Request.Method))."
+    }
+    return $response.Content -replace '(?is)<!--.*?-->|<(script|style)\b[^>]*>.*?</\1>', ''
+}
+
+function Get-LoginAttribute {
+    param([string] $Tag, [string] $Name)
+
+    [regex]::Matches($Tag, '(?s)\s+([\w:-]+)\s*=\s*(["''])(.*?)\2') |
+        Where-Object { $_.Groups[1].Value -eq $Name } |
+        Select-Object -First 1 |
+        ForEach-Object { [Net.WebUtility]::HtmlDecode($_.Groups[3].Value) }
+}
+
+function Test-JobCanOtpPrompt {
+    param([string] $Content)
+
+    $otpInput = [regex]::Matches($Content, '(?is)<input\b[^>]*>') |
+        Where-Object {
+            (Get-LoginAttribute $_.Value 'id') -eq 'user_otp_attempt' -or
+            (Get-LoginAttribute $_.Value 'name') -eq 'user[otp_attempt]'
+        } |
+        Select-Object -First 1
+    return [bool]$otpInput
+}
+
 function Find-AuthToken {
     [CmdletBinding()]
     [OutputType([String])]
@@ -109,16 +143,36 @@ function Find-AuthToken {
         $Id
     )
 
-    process {
-        $Match = $res.Content -split "`n" | Select-String -Pattern "`"${Id}`".+authenticity_token.+value=`"(?<token>\S+)`""
-        $Token = $Match[0].Matches.Groups[1].Value
-        if (!$Token) {
-            throw 'Cannot scrape csrf token.'
-        }
-        return $Token
+    $forms = @([regex]::Matches($Content, '(?is)(<form\b[^>]*>)(.*?)</form\s*>') | Where-Object {
+            (Get-LoginAttribute $_.Groups[1].Value 'id') -eq $Id
+        })
+    # NOTE: JobCan reuses new_user for a second form without a password field.
+    if ($Id -eq 'new_user') {
+        $forms = @($forms | Where-Object {
+                $inputs = [regex]::Matches($_.Groups[2].Value, '(?is)<input\b[^>]*>')
+                $inputs.Where({ (Get-LoginAttribute $_.Value 'name') -eq 'user[password]' }, 'First').Count -gt 0
+            })
     }
-}
+    if ($forms.Count -ne 1) {
+        throw "Missing or ambiguous CSRF form: $Id."
+    }
 
+    $fields = $forms[0].Groups[2].Value
+    if ($Id -eq 'edit_user' -and !(Test-JobCanOtpPrompt $fields)) {
+        throw 'OTP input and CSRF token must belong to the same form.'
+    }
+    $tokens = @([regex]::Matches($fields, '(?is)<input\b[^>]*>') | Where-Object {
+            (Get-LoginAttribute $_.Value 'name') -eq 'authenticity_token'
+        })
+    if ($tokens.Count -ne 1) {
+        throw "Missing or ambiguous CSRF token for $Id."
+    }
+    $value = Get-LoginAttribute $tokens[0].Value 'value'
+    if ([string]::IsNullOrWhiteSpace($value)) {
+        throw "Empty CSRF token for $Id."
+    }
+    return $value
+}
 
 function Set-JobCanOtpProvider {
     [CmdletBinding(SupportsShouldProcess)]
@@ -177,17 +231,8 @@ function Connect-JobCanCloudAttendance {
             Uri = $Login
             SessionVariable = 'script:MySession'
         }
-        Write-Verbose ($NewSessionParams | Out-String)
-        try {
-            $Res = Invoke-WebRequest @NewSessionParams
-            $AuthToken = Find-AuthToken -Content $Res.Content -Id new_user
-            Write-Verbose $AuthToken
-        }
-        catch {
-            Write-Error "Failed to connect $Login . $_"
-            Write-Verbose ($NewSessionParams | Out-String)
-            throw
-        }
+        $LoginPage = Invoke-JobCanLoginRequest $NewSessionParams
+        $AuthToken = Find-AuthToken -Content $LoginPage -Id new_user
 
         $LoginParams = @{
             Method = 'Post'
@@ -201,24 +246,15 @@ function Connect-JobCanCloudAttendance {
                 'commit' = 'Login'
             }
         }
-        try {
-            $Res = Invoke-WebRequest @LoginParams
-            $AuthToken = Find-AuthToken -Content $Res.Content -Id edit_user
-            Write-Verbose $AuthToken
-            $OtpRequired = [boolean]($res.Content | Where-Object { $_ -match '"user_otp_attempt"' })
-        }
-        catch {
-            Write-Error "Failed to login $Login. $_"
-            throw
-        }
-
-        if ($OtpRequired) {
+        $LoginPage = Invoke-JobCanLoginRequest $LoginParams
+        if (Test-JobCanOtpPrompt $LoginPage) {
+            $OtpToken = Find-AuthToken -Content $LoginPage -Id edit_user
             $LoginParams = @{
                 Method = 'Post'
                 Uri = $Login
                 WebSession = $script:MySession
                 Body = @{
-                    'authenticity_token' = $token
+                    'authenticity_token' = $OtpToken
                     'user[otp_attempt]' = if ($script:OtpProvider) {
                         $script:OtpProvider.Invoke()
                     }
@@ -228,16 +264,10 @@ function Connect-JobCanCloudAttendance {
                     'commit' = 'Authenticate'
                 }
             }
-            try {
-                $Res = Invoke-WebRequest @LoginParams
-            }
-            catch {
-                Write-Error "Failed to login $Login. $_"
-                throw
-            }
+            $LoginPage = Invoke-JobCanLoginRequest $LoginParams
         }
 
-        if ($Res.Content -match 'アカウント情報') {
+        if ($LoginPage -match 'アカウント情報' -and !(Test-JobCanOtpPrompt $LoginPage)) {
             Write-Host "Login succeed. $(Get-DateForDisplay)"
         }
         else {
@@ -247,14 +277,13 @@ function Connect-JobCanCloudAttendance {
         $Params = @{
             Method = 'Get'
             Uri = 'https://ssl.jobcan.jp/jbcoauth/login'
-            WebSession = $MySession
+            WebSession = $script:MySession
         }
         try {
-            $Res = Invoke-WebRequest @Params
+            $null = Invoke-WebRequest @Params
         }
         catch {
-            Write-Error "Failed to login $Login. $_"
-            throw
+            throw 'JobCan attendance request failed.'
         }
     }
 }
