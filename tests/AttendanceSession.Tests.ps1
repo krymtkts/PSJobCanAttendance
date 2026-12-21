@@ -119,7 +119,16 @@ BeforeAll {
             try {
                 $ErrorActionPreference = 'Stop'
                 & {
-                    if ($Scenario -eq 'pipeline') {
+                    if ($Scenario -eq 'verbose') {
+                        $trace.EmptyMessages = @(& {
+                            Get-JobCanAttendance -Verbose
+                            Send-JobCanBeginningWork -AditGroupId 1 -Verbose
+                            Edit-JobCanAttendance -RecordTime (Get-Date) -TimeRecordEvent work_end -AditGroupId 1 -Verbose
+                        } 4>&1 6>$null | Where-Object {
+                            $_ -is [System.Management.Automation.VerboseRecord] -and [string]::IsNullOrWhiteSpace($_.Message)
+                        }).Count
+                    }
+                    elseif ($Scenario -eq 'pipeline') {
                         @((Get-Date), (Get-Date)) | Get-JobCanAttendance
                     }
                     else {
@@ -166,6 +175,15 @@ BeforeAll {
 }
 
 Describe 'Attendance sessions' {
+    It 'emits empty verbose messages while reusing a session for reads, punches and edits' {
+        $trace = Invoke-SessionScenario verbose
+        $trace.Failure | Should -BeNullOrEmpty
+        $trace.Sessions.Count | Should -Be 1
+        $trace.Lists | Should -Be 2
+        $trace.Posts | Should -Be 2
+        $trace.EmptyMessages | Should -Be 4
+    }
+
     It 'reuses the authenticated session across independent commands' {
         $trace = Invoke-SessionScenario separate
         $trace.Failure | Should -BeNullOrEmpty
