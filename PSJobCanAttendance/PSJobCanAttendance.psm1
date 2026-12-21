@@ -517,6 +517,25 @@ function Test-AttendanceSubmission {
     return ($result -is [int] -or $result -is [long]) -and $result -eq 1
 }
 
+function Invoke-AttendanceSubmission {
+    param(
+        [Parameter(Mandatory)]
+        [hashtable] $Request,
+        [Parameter(Mandatory)]
+        [string] $FailureMessage
+    )
+
+    try {
+        $response = Invoke-WebRequest @Request -ErrorAction Stop
+    }
+    catch {
+        throw [System.InvalidOperationException]::new($FailureMessage, $_.Exception)
+    }
+    if (!(Test-AttendanceSubmission -StatusCode $response.StatusCode -Content $response.Content)) {
+        throw $FailureMessage
+    }
+}
+
 function Send-TimeRecord {
     [CmdletBinding()]
     param (
@@ -570,15 +589,7 @@ function Send-TimeRecord {
             Body = $Body
         }
         $failureMessage = "Could not confirm $TimeRecordEvent. Check your attendance before retrying."
-        try {
-            $Res = Invoke-WebRequest @LoginParams -ErrorAction Stop
-        }
-        catch {
-            throw [System.InvalidOperationException]::new($failureMessage, $_.Exception)
-        }
-        if (!(Test-AttendanceSubmission -StatusCode $Res.StatusCode -Content $Res.Content)) {
-            throw $failureMessage
-        }
+        Invoke-AttendanceSubmission -Request $LoginParams -FailureMessage $failureMessage
         Write-Host "Succeed to send time record. $TimeRecordEvent $(Get-DateForDisplay)"
     }
 }
@@ -763,15 +774,7 @@ function Edit-TimeRecord {
         Write-Verbose ($RecordParams | Out-String)
         Write-Verbose ($Body | Out-String)
         $failureMessage = "Could not confirm $TimeRecordEvent at $($RecordTime.ToString('yyyy-MM-dd HH:mm')). Check the edit history before retrying."
-        try {
-            $Res = Invoke-WebRequest @RecordParams -ErrorAction Stop
-        }
-        catch {
-            throw [System.InvalidOperationException]::new($failureMessage, $_.Exception)
-        }
-        if (!(Test-AttendanceSubmission -StatusCode $Res.StatusCode -Content $Res.Content)) {
-            throw $failureMessage
-        }
+        Invoke-AttendanceSubmission -Request $RecordParams -FailureMessage $failureMessage
         Write-Host "Succeed to send time record. $TimeRecordEvent $($Body.year)-$($Body.month)-$($Body.day) $($Body.time)"
     }
 }
