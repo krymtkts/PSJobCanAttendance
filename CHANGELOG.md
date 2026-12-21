@@ -12,6 +12,7 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 - Fix missing records in `Get-JobCanAttendance`, including holidays and shifts in progress.
 - Prevent duplicate clock-ins and allow clock-outs after clocking in.
+- Send the correct punch token even when a group option follows it on the same line. Stop before sending if the token is missing or ambiguous.
 - Stop punches when the attendance record for today is missing or unreadable.
 - Send the correct form token when JobCan requests a one-time password.
 - Allow sign-in to continue when JobCan skips the one-time password prompt.
