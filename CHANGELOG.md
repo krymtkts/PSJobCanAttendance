@@ -23,6 +23,7 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 - Send the correct punch token even when a group option follows it on the same line. Stop before sending if the token is missing or ambiguous.
 - Send the correct form token when JobCan requests a one-time password.
 - Allow sign-in to continue when JobCan skips the one-time password prompt.
+- Read the token and IDs from the attendance edit form. Stop before submitting if the form or its fields are missing or ambiguous.
 - Wait for JobCan to confirm a punch or edit before reporting success.
 
 ## [1.2.0] - 2025-03-02
