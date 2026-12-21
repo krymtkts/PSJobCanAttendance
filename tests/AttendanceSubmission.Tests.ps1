@@ -128,3 +128,39 @@ Describe 'Submission response parsing under StrictMode' {
         $actual | Should -Be $Expected
     }
 }
+
+Describe 'Attendance edit form' {
+    BeforeDiscovery {
+        $form = '<form id="modifyForm" method="POST" action="/employee/adit/insert">' +
+            '<input name="token" type="hidden" value="dummy">' +
+            '<input name="client_id" type="hidden" value="1">' +
+            '<input name="employee_id" type="hidden" value="2"></form>'
+    }
+
+    It 'sends the employee ID as the token for <Case>' -ForEach @(
+        @{ Case = 'fields on one line'; Html = $form }
+    ) {
+        & $module {
+            param([string] $Html)
+            function Restore-JobCanAuthentication {}
+            function Connect-JobCanCloudAttendance {}
+            $posts = [Collections.Generic.List[hashtable]]::new()
+            function Invoke-WebRequest($Method, $Uri, $WebSession, $Body) {
+                if ($Method -eq 'Get' -and $Uri -eq 'https://ssl.jobcan.jp/employee/adit/modify/') {
+                    return @{ BaseResponse = @{ ResponseUri = [uri]$Uri }; Content = $Html }
+                }
+                if ($Method -eq 'Post' -and $Uri -eq 'https://ssl.jobcan.jp/employee/adit/insert') {
+                    $posts.Add($Body)
+                    return @{ StatusCode = 200; Content = '{"result":1}' }
+                }
+                throw "Unexpected request to $Uri"
+            }
+
+            Edit-JobCanAttendance -RecordTime ([datetime]::new(2026, 1, 2, 9, 0, 0)) -TimeRecordEvent work_start -AditGroupId 1 6>$null
+            $posts.Count | Should -Be 1
+            $posts[0].token | Should -BeExactly '2'
+            $posts[0].client_id | Should -BeExactly '1'
+            $posts[0].employee_id | Should -BeExactly '2'
+        } $Html
+    }
+}
