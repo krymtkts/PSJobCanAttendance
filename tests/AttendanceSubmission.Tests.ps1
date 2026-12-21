@@ -22,8 +22,13 @@ Describe 'Attendance submission results' {
             function Connect-JobCanCloudAttendance {}
             function Test-CanRecord { return $true }
 
-            $posts = [Collections.Generic.List[string]]::new()
-            function Invoke-WebRequest($Method, $Uri, $WebSession, $Body) {
+            $previousSession = $script:MySession
+            $session = [Microsoft.PowerShell.Commands.WebRequestSession]::new()
+            $script:MySession = $session
+            $posts = [Collections.Generic.List[hashtable]]::new()
+            function Invoke-WebRequest {
+                [CmdletBinding()]
+                param([string] $Method, [uri] $Uri, [Microsoft.PowerShell.Commands.WebRequestSession] $WebSession, [hashtable] $Body)
                 if ($Method -eq 'Get' -and $Uri -in @('https://ssl.jobcan.jp/employee', 'https://ssl.jobcan.jp/employee/adit/modify/')) {
                     $fields = @(
                         '<input name="token" type="hidden" value="dummy">'
@@ -43,7 +48,7 @@ Describe 'Attendance submission results' {
                 if ($Method -ne 'Post' -or $Uri -ne "https://ssl.jobcan.jp/employee/$path") {
                     throw "Unexpected request to $Uri"
                 }
-                $posts.Add($Uri)
+                $posts.Add(@{ Session = $WebSession; Body = $Body; ErrorAction = $PSBoundParameters['ErrorAction'] })
                 $content = '{"result":1,"log_table":"<table></table>","refresh":1}'
                 if ($Case -eq 'punch') {
                     $content = '{"result":1,"state":3,"current_status":"working"}'
@@ -66,7 +71,7 @@ Describe 'Attendance submission results' {
             }
 
             $times = 1..3 | ForEach-Object { [datetime]::new(2026, 1, $_, 9, 0, 0) }
-            $output = [Collections.Generic.List[string]]::new()
+            $output = [Collections.Generic.List[object]]::new()
             $failure = $null
             try {
                 & {
@@ -75,12 +80,29 @@ Describe 'Attendance submission results' {
                         'array' { Edit-JobCanAttendance -RecordTime $times -TimeRecordEvent work_start -AditGroupId 1 }
                         'pipeline' { $times | Edit-JobCanAttendance -TimeRecordEvent work_start -AditGroupId 1 }
                     }
-                } 6>&1 | ForEach-Object { $output.Add($_.ToString()) }
+                } 6>&1 | ForEach-Object { $output.Add($_) }
             }
             catch {
                 $failure = $_.Exception
             }
+            finally {
+                $script:MySession = $previousSession
+            }
 
+            $output | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] } | Should -BeNullOrEmpty
+            $day = 0
+            $posts | ForEach-Object {
+                $day++
+                [object]::ReferenceEquals($_.Session, $session) | Should -BeTrue
+                $_.ErrorAction | Should -Be 'Stop'
+                $_.Body.adit_item | Should -BeExactly 'work_start'
+                if ($Case -ne 'punch') {
+                    $_.Body.year | Should -Be 2026
+                    $_.Body.month | Should -Be 1
+                    $_.Body.day | Should -Be $day
+                    $_.Body.time | Should -BeExactly '0900'
+                }
+            }
             $completed = @($output -match 'began work!!|editing completed!!').Count
             $sent = @($output -like 'Succeed to send time record.*').Count
             if ($Response -eq 'confirmed') {
@@ -96,17 +118,17 @@ Describe 'Attendance submission results' {
                 $completed | Should -Be 1
             }
             else {
-                $failure.Message | Should -BeLike '*work_start*Check*before retrying*'
                 if ($Response -eq 'offline') {
                     $failure.InnerException.Message | Should -Be 'offline'
                 }
                 $completed | Should -Be 0
                 if ($Case -eq 'punch') {
+                    $failure.Message | Should -BeExactly 'Could not confirm work_start. Check your attendance before retrying.'
                     $posts.Count | Should -Be 1
                     $sent | Should -Be 0
                 }
                 else {
-                    $failure.Message | Should -BeLike '*2026-01-02*'
+                    $failure.Message | Should -BeExactly 'Could not confirm work_start at 2026-01-02 09:00. Check the edit history before retrying.'
                     $posts.Count | Should -Be 2
                     $sent | Should -Be 1
                 }
