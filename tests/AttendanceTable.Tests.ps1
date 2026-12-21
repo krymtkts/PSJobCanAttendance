@@ -21,7 +21,7 @@ Describe 'Monthly attendance' {
             param($html)
             function Restore-JobCanAuthentication {}
             function Connect-JobCanCloudAttendance {}
-            function Invoke-WebRequest { @{ Content = $html } }
+            function Invoke-WebRequest([uri] $Uri) { @{ BaseResponse = @{ ResponseUri = [uri]$Uri }; Content = $html } }
             Get-JobCanAttendance -Date ([datetime]::new(2026, 2, 1)) 6>$null
         } $table)
         $rows.Count | Should -Be 2
