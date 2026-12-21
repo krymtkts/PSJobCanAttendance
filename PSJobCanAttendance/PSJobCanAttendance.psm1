@@ -21,7 +21,6 @@ class JCCredentialStore {
 }
 
 $script:JCCredential = $null
-$script:JCSession = $null
 $script:MySession = $null
 
 function Set-JobCanAuthentication {
@@ -446,7 +445,6 @@ function Get-AttendanceRecord {
 
     begin {
         Write-Verbose ($script:MySession | Out-String)
-        Write-Verbose ($script:JCSession | Out-String)
     }
 
     process {
@@ -539,7 +537,6 @@ function Send-TimeRecord {
 
     begin {
         Write-Verbose ($script:MySession | Out-String)
-        Write-Verbose ($script:JCSession | Out-String)
     }
 
     process {
@@ -692,7 +689,6 @@ function Edit-TimeRecord {
 
     begin {
         Write-Verbose ($script:MySession | Out-String)
-        Write-Verbose ($script:JCSession | Out-String)
 
         $ModifyPage = 'https://ssl.jobcan.jp/employee/adit/modify/'
         $content = Get-AttendancePage -Uri $ModifyPage -AllowReauthentication:$AllowReauthentication
