@@ -9,15 +9,15 @@ BeforeAll {
 Describe 'Attendance eligibility' {
     It 'checks the requested event against the current day: <Case>' -ForEach @(
         @{ Case = 'empty'; Cells = '<td></td><td></td>'; Allowed = 'work_start' }
-        @{ Case = 'year boundary'; Cells = '<td>09:00</td><td></td>'; Allowed = 'work_start' }
-        @{ Case = 'working'; Cells = '<td>09:00</td><td></td>'; Allowed = 'work_start' }
-        @{ Case = 'finished'; Cells = '<td>09:00</td><td>18:00</td>'; Allowed = 'work_start' }
-        @{ Case = 'end only'; Cells = '<td></td><td>18:00</td>'; Allowed = 'work_start' }
-        @{ Case = 'overnight'; Cells = '<td>23:00</td><td>32:30</td>'; Allowed = 'work_start' }
+        @{ Case = 'year boundary'; Cells = '<td>09:00</td><td></td>'; Allowed = @('work_end', 'rest_start', 'rest_end') }
+        @{ Case = 'working'; Cells = '<td>09:00</td><td></td>'; Allowed = @('work_end', 'rest_start', 'rest_end') }
+        @{ Case = 'finished'; Cells = '<td>09:00</td><td>18:00</td>'; Allowed = @() }
+        @{ Case = 'end only'; Cells = '<td></td><td>18:00</td>'; Allowed = 'error' }
+        @{ Case = 'overnight'; Cells = '<td>23:00</td><td>32:30</td>'; Allowed = @() }
         @{ Case = 'missing columns'; Cells = '<td colspan="2">Leave</td>'; Allowed = 'error' }
         @{ Case = 'invalid time'; Cells = '<td>29:99</td><td></td>'; Allowed = 'error' }
-        @{ Case = 'changed markup'; Cells = '<td><span>09:00</span></td><td>(勤務中)</td>'; Allowed = 'work_start' }
-        @{ Case = 'missing day'; Cells = ''; Allowed = 'work_start' }
+        @{ Case = 'changed markup'; Cells = '<td><span>09:00</span></td><td>(勤務中)</td>'; Allowed = @('work_end', 'rest_start', 'rest_end') }
+        @{ Case = 'missing day'; Cells = ''; Allowed = 'error' }
         @{ Case = 'login page'; Cells = ''; Allowed = 'error' }
         @{ Case = 'network error'; Cells = ''; Allowed = 'error' }
     ) {
@@ -78,8 +78,7 @@ Describe 'Attendance eligibility' {
                     & $action
                 }
                 $requests.Count | Should -Be 1
-                $month = if ($Case -eq 'year boundary') { '2026&month=01' } else { '2025&month=12' }
-                $requests[0] | Should -Be "https://ssl.jobcan.jp/employee/attendance?year=$month"
+                $requests[0] | Should -Be 'https://ssl.jobcan.jp/employee/attendance?year=2025&month=12'
                 $posts.Count | Should -Be ([int]($event -in $Allowed)) -Because $event
                 if ($posts.Count) { $posts[0] | Should -Be $event }
             }

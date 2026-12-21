@@ -404,17 +404,20 @@ function Test-CanRecord {
         $TimeRecordEvent
     )
     process {
-        $Today = (Get-Date).Day
-        $Records = Get-AttendanceRecord
-        switch ($TimeRecordEvent) {
-            'work_start' {
-                return -not [boolean] $Records[$Today].Start
-            }
-            default {
-                # work_end, rest_start, rest_end
-                return ([boolean] $Records[$Today].Start) -and (-not [boolean] $Records[$Today].End)
-            }
+        $Today = (Get-Date).Date
+        $Records = Get-AttendanceRecord -Date $Today
+        if (-not $Records -or -not $Records.ContainsKey($Today)) {
+            throw 'Cannot determine punch eligibility: no attendance record for today.'
         }
+
+        $Record = $Records[$Today]
+        if ($Record.End -and -not $Record.Start) {
+            throw 'Cannot determine punch eligibility: clock-out without a clock-in.'
+        }
+        if ($TimeRecordEvent -eq 'work_start') {
+            return -not $Record.Start
+        }
+        return $Record.Start -and -not $Record.End
     }
 }
 
