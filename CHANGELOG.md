@@ -8,6 +8,10 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 - Attendance edits use the punch date by default. Use `-AfterMidnight` to assign a punch to the previous workday.
 
+### Fixed
+
+- Fix missing records in `Get-JobCanAttendance`, including holidays and shifts in progress.
+
 ## [1.2.0] - 2025-03-02
 
 ### Changed
