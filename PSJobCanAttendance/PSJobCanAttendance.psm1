@@ -459,6 +459,33 @@ function Test-CanRecord {
     }
 }
 
+function Test-AttendanceSubmission {
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [int] $StatusCode,
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string] $Content
+    )
+
+    # ConvertFrom-Json can unwrap a single-element array.
+    if ($StatusCode -lt 200 -or $StatusCode -ge 300 -or $Content -notmatch '^\s*\{') {
+        return $false
+    }
+    try {
+        $data = ConvertFrom-Json -InputObject $Content -ErrorAction Stop
+    }
+    catch {
+        return $false
+    }
+    if ($null -eq $data.PSObject.Properties['result']) {
+        return $false
+    }
+    $result = $data.result
+    return ($result -is [int] -or $result -is [long]) -and $result -eq 1
+}
+
 function Send-TimeRecord {
     [CmdletBinding()]
     param (
@@ -524,14 +551,17 @@ function Send-TimeRecord {
             WebSession = $MySession
             Body = $Body
         }
+        $failureMessage = "Could not confirm $TimeRecordEvent. Check your attendance before retrying."
         try {
-            $Res = Invoke-WebRequest @LoginParams
-            Write-Host "Succeed to send time record. $TimeRecordEvent $(Get-DateForDisplay)"
+            $Res = Invoke-WebRequest @LoginParams -ErrorAction Stop
         }
         catch {
-            Write-Error "Failed to send time record. $TimeRecorder. $TimeRecordEvent"
-            throw
+            throw [System.InvalidOperationException]::new($failureMessage, $_.Exception)
         }
+        if (!(Test-AttendanceSubmission -StatusCode $Res.StatusCode -Content $Res.Content)) {
+            throw $failureMessage
+        }
+        Write-Host "Succeed to send time record. $TimeRecordEvent $(Get-DateForDisplay)"
     }
 }
 
@@ -688,14 +718,17 @@ function Edit-TimeRecord {
         }
         Write-Verbose ($RecordParams | Out-String)
         Write-Verbose ($Body | Out-String)
+        $failureMessage = "Could not confirm $TimeRecordEvent at $($RecordTime.ToString('yyyy-MM-dd HH:mm')). Check the edit history before retrying."
         try {
-            $Res = Invoke-WebRequest @RecordParams
-            Write-Host "Succeed to send time record. $TimeRecordEvent $($Body.year)-$($Body.month)-$($Body.day) $($Body.time)"
+            $Res = Invoke-WebRequest @RecordParams -ErrorAction Stop
         }
         catch {
-            Write-Error "Failed to send time record. $TimeRecorder. $TimeRecordEvent"
-            throw
+            throw [System.InvalidOperationException]::new($failureMessage, $_.Exception)
         }
+        if (!(Test-AttendanceSubmission -StatusCode $Res.StatusCode -Content $Res.Content)) {
+            throw $failureMessage
+        }
+        Write-Host "Succeed to send time record. $TimeRecordEvent $($Body.year)-$($Body.month)-$($Body.day) $($Body.time)"
     }
 }
 
