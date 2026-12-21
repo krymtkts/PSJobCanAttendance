@@ -35,15 +35,15 @@ function Set-JobCanAuthentication {
         $message = $message + "These credential is being cached into $script:JCCredentialPath. To clear caching, call Clear-JobCanAuthentication."
         $Credential = Get-Credential -Message $message
     }
-    $script:JCCredential = [JCCredentialStore]::new(
-        $Credential.UserName, $Credential.Password)
-
     $store = @{
         EmailOrStaffCode = $Credential.UserName;
         Password = $Credential.Password | ConvertFrom-SecureString;
     }
 
     if ($PSCmdlet.ShouldProcess($script:JCCredentialPath)) {
+        $script:JCCredential = [JCCredentialStore]::new(
+            $Credential.UserName, $Credential.Password)
+        $script:MySession = $null
         New-Item -Path $script:JCCredentialPath -Force | Out-Null
         $store | ConvertTo-Json -Compress | Set-Content -Path $script:JCCredentialPath -Force
     }
@@ -81,6 +81,10 @@ function Clear-JobCanAuthentication {
     param(
     )
 
+    if (!$PSCmdlet.ShouldProcess($script:JCCredentialPath)) {
+        return
+    }
+    $script:MySession = $null
     $script:JCCredential = $null
     Remove-Item -Path $script:JCCredentialPath -Force -ErrorAction SilentlyContinue
 }
@@ -215,21 +219,20 @@ function Connect-JobCanCloudAttendance {
     [CmdletBinding()]
     param(
     )
-    begin {
-        if ($script:JCCredential) {
-            Write-Host 'Trying to connect JobCan Attendance...'
+    end {
+        if ($script:MySession) {
+            return
         }
-        else {
+        if (!$script:JCCredential) {
             throw 'No credential found. run Set-JobCanAuthentication to set login information of JobCan.'
         }
-    }
-
-    end {
+        Write-Host 'Trying to connect JobCan Attendance...'
+        $session = [Microsoft.PowerShell.Commands.WebRequestSession]::new()
         $Login = 'https://id.jobcan.jp/users/sign_in'
         $NewSessionParams = @{
             Method = 'Get'
             Uri = $Login
-            SessionVariable = 'script:MySession'
+            WebSession = $session
         }
         $LoginPage = Invoke-JobCanLoginRequest $NewSessionParams
         $AuthToken = Find-AuthToken -Content $LoginPage -Id new_user
@@ -237,7 +240,7 @@ function Connect-JobCanCloudAttendance {
         $LoginParams = @{
             Method = 'Post'
             Uri = $Login
-            WebSession = $script:MySession
+            WebSession = $session
             Body = @{
                 'authenticity_token' = $AuthToken
                 'user[email]' = $script:JCCredential.EmailOrStaffCode
@@ -252,7 +255,7 @@ function Connect-JobCanCloudAttendance {
             $LoginParams = @{
                 Method = 'Post'
                 Uri = $Login
-                WebSession = $script:MySession
+                WebSession = $session
                 Body = @{
                     'authenticity_token' = $OtpToken
                     'user[otp_attempt]' = if ($script:OtpProvider) {
@@ -267,24 +270,30 @@ function Connect-JobCanCloudAttendance {
             $LoginPage = Invoke-JobCanLoginRequest $LoginParams
         }
 
-        if ($LoginPage -match 'アカウント情報' -and !(Test-JobCanOtpPrompt $LoginPage)) {
-            Write-Host "Login succeed. $(Get-DateForDisplay)"
-        }
-        else {
+        if ($LoginPage -notmatch 'アカウント情報' -or (Test-JobCanOtpPrompt $LoginPage)) {
             throw "Login failed. $(Get-DateForDisplay)"
         }
 
         $Params = @{
             Method = 'Get'
             Uri = 'https://ssl.jobcan.jp/jbcoauth/login'
-            WebSession = $script:MySession
+            WebSession = $session
         }
         try {
-            $null = Invoke-WebRequest @Params
+            $response = Invoke-WebRequest @Params -ErrorAction Stop
         }
         catch {
             throw 'JobCan attendance request failed.'
         }
+        $uri = $response.BaseResponse.RequestMessage.RequestUri
+        if (!$uri) {
+            $uri = $response.BaseResponse.ResponseUri # Windows PowerShell 5.1
+        }
+        if ($uri.Authority -ne 'ssl.jobcan.jp' -or $uri.Scheme -ne 'https' -or $uri.AbsolutePath -like '/login/*') {
+            throw 'JobCan attendance sign-in failed.'
+        }
+        $script:MySession = $session
+        Write-Host "Login succeed. $(Get-DateForDisplay)"
     }
 }
 

@@ -19,24 +19,18 @@ BeforeAll {
             }
             $trace = @{
                 Sessions = [Collections.Generic.List[object]]::new()
-                Posts = [Collections.Generic.List[object]]::new()
                 Passwords = 0
                 Otp = 0
                 Handoffs = 0
                 Lists = 0
-                Forms = 0
                 Failure = ''
                 Output = ''
             }
             $script:OtpProvider = { $trace.Otp++; '012345' }
             function Get-Date { [datetime]::new(2026, 1, 2, 12, 0, 0) }
-            function Invoke-WebRequest($Method, $Uri, $Body, $SessionVariable, $WebSession, $MaximumRedirection) {
+            function Invoke-WebRequest($Method, $Uri, $Body, $WebSession) {
                 $url = [uri]$Uri
                 if ($url.Host -eq 'id.jobcan.jp' -and $Method -eq 'Get') {
-                    if ($SessionVariable) {
-                        $script:MySession = [object]::new()
-                        $WebSession = $script:MySession
-                    }
                     $trace.Sessions.Add($WebSession)
                     return @{ Content = '<form id="new_user"><input name="user[password]"><input name="authenticity_token" value="first"></form>' }
                 }
@@ -52,6 +46,10 @@ BeforeAll {
                 switch ($url.AbsolutePath) {
                     '/jbcoauth/login' {
                         $trace.Handoffs++
+                        if ($Scenario -eq 'failed') {
+                            $response.BaseResponse.RequestMessage.RequestUri = [uri]'https://ssl.jobcan.jp/login/pc-employee-global'
+                            return $response
+                        }
                         $response.BaseResponse.RequestMessage.RequestUri = [uri]'https://ssl.jobcan.jp/employee'
                     }
                     '/employee/attendance' {
@@ -72,6 +70,9 @@ BeforeAll {
                     else {
                         Get-JobCanAttendance
                         if ($Scenario -eq 'clear') { Clear-JobCanAuthentication }
+                        elseif ($Scenario -eq 'replace') {
+                            Set-JobCanAuthentication -Credential ([pscredential]::new('second', $script:JCCredential.Password))
+                        }
                         else { Get-JobCanAttendance }
                     }
                 } 6>&1 | ForEach-Object { $trace.Output += $_.ToString() }
@@ -90,13 +91,13 @@ BeforeAll {
 }
 
 Describe 'Attendance sessions' {
-    It 'creates a new session for each independent command' {
+    It 'reuses the authenticated session across independent commands' {
         $trace = Invoke-SessionScenario separate
         $trace.Failure | Should -BeNullOrEmpty
-        $trace.Sessions.Count | Should -Be 2
-        $trace.Passwords | Should -Be 2
-        $trace.Otp | Should -Be 2
-        $trace.Handoffs | Should -Be 2
+        $trace.Sessions.Count | Should -Be 1
+        $trace.Passwords | Should -Be 1
+        $trace.Otp | Should -Be 1
+        $trace.Handoffs | Should -Be 1
         $trace.Lists | Should -Be 2
     }
 
@@ -108,9 +109,16 @@ Describe 'Attendance sessions' {
         $trace.Lists | Should -Be 2
     }
 
-    It 'leaves a session behind after clearing credentials' {
-        $trace = Invoke-SessionScenario clear
+    It 'does not cache a session redirected to sign-in' {
+        $trace = Invoke-SessionScenario failed
+        $trace.Failure | Should -Be 'JobCan attendance sign-in failed.'
+        $trace.Lists | Should -Be 0
+        $trace.Cached | Should -BeNullOrEmpty
+    }
+
+    It 'discards the session on credential change (<action>)' -ForEach @(@{ action = 'clear' }, @{ action = 'replace' }) {
+        $trace = Invoke-SessionScenario $action
         $trace.Failure | Should -BeNullOrEmpty
-        $trace.Cached | Should -Not -BeNullOrEmpty
+        $trace.Cached | Should -BeNullOrEmpty
     }
 }

@@ -16,7 +16,6 @@ BeforeAll {
 
         & $module {
             param($First, $Second, $Last, $Interactive, $token)
-            $session = [object]::new()
             $trace = @{
                 Posts = [Collections.Generic.List[object]]::new()
                 Provider = 0
@@ -29,17 +28,17 @@ BeforeAll {
                 $trace.Prompt++
                 '012345'
             }
-            function Invoke-WebRequest($Uri, $Method, $Body, $WebSession, $SessionVariable) {
-                if ($SessionVariable -eq 'script:MySession' -and $Method -eq 'Get') {
+            function Invoke-WebRequest($Uri, $Method, $Body, $WebSession) {
+                if ($Uri -eq 'https://id.jobcan.jp/users/sign_in' -and $Method -eq 'Get') {
                     if ($First -eq 'offline') { throw 'offline: first-token' }
-                    $script:MySession = $session
+                    $trace.Session = $WebSession
                     return @{ Content = $First }
                 }
-                if (![object]::ReferenceEquals($session, $WebSession)) { throw 'Session changed' }
+                if (![object]::ReferenceEquals($trace.Session, $WebSession)) { throw 'Session changed' }
                 if ($Uri -eq 'https://ssl.jobcan.jp/jbcoauth/login' -and $Method -eq 'Get') {
                     $trace.OAuth++
                     if ($Last -eq 'oauth failure') { throw 'offline: second-token' }
-                    return @{ Content = 'OK' }
+                    return @{ BaseResponse = @{ ResponseUri = [uri]'https://ssl.jobcan.jp/employee' } }
                 }
                 if ($Uri -ne 'https://id.jobcan.jp/users/sign_in' -or $Method -ne 'Post') {
                     throw 'Unexpected request'
