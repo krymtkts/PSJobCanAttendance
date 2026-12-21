@@ -30,7 +30,7 @@ Describe 'Attendance submission results' {
                         '<input name="client_id" type="hidden" value="1">'
                         '<input name="employee_id" type="hidden" value="2">'
                     )
-                    return @{ Content = $fields -join [Environment]::NewLine }
+                    return @{ BaseResponse = @{ ResponseUri = [uri]$Uri }; Content = $fields -join [Environment]::NewLine }
                 }
                 $path = 'adit/insert'
                 if ($Case -eq 'punch') {

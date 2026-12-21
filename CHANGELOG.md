@@ -4,6 +4,10 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### Added
+
+- If the first attendance request with a cached session returns the sign-in page, the module signs in again once and retries the request. You may be prompted for an OTP. The module does not resubmit punches or edits.
+
 ### Changed
 
 - Attendance edits use the punch date by default. Use `-AfterMidnight` to assign a punch to the previous workday.
@@ -16,7 +20,7 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 - Stop punches when the attendance record for today is missing or unreadable.
 - Send the correct form token when JobCan requests a one-time password.
 - Allow sign-in to continue when JobCan skips the one-time password prompt.
-- Reuse the signed-in session across commands in the same module instance. Reload the module to sign in again after expiration.
+- Reuse the signed-in session across commands in the same module instance.
 - Only report success when JobCan confirms a punch or edit. Stop batch edits at the first unconfirmed result.
 
 ## [1.2.0] - 2025-03-02

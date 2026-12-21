@@ -391,6 +391,46 @@ function Find-AttendanceRecord {
     return $result
 }
 
+function Get-AttendancePage {
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [uri] $Uri,
+        [switch] $AllowReauthentication
+    )
+
+    for ($attempt = 0; $attempt -le 1; $attempt++) {
+        try {
+            $response = Invoke-WebRequest -Method Get -Uri $Uri.AbsoluteUri -WebSession $script:MySession -ErrorAction Stop
+        }
+        catch {
+            throw [System.InvalidOperationException]::new('Failed to get time record.', $_.Exception)
+        }
+        $base = $response.BaseResponse
+        $finalUri = if ($base.PSObject.Properties['RequestMessage']) {
+            $base.RequestMessage.RequestUri
+        }
+        else {
+            $base.ResponseUri # Windows PowerShell 5.1
+        }
+        if (!$finalUri -or $finalUri.Scheme -ne 'https' -or $finalUri.Authority -ne 'ssl.jobcan.jp') {
+            throw 'Unexpected JobCan attendance response URL.'
+        }
+        if ($finalUri.AbsolutePath.TrimEnd('/') -ceq $Uri.AbsolutePath.TrimEnd('/')) {
+            return $response.Content
+        }
+        if ($finalUri.AbsolutePath -cne '/login/pc-employee-global') {
+            throw 'Unexpected JobCan attendance response URL.'
+        }
+
+        $script:MySession = $null
+        if (!$AllowReauthentication -or $attempt -gt 0) {
+            throw 'JobCan attendance session expired.'
+        }
+        Connect-JobCanCloudAttendance
+    }
+}
+
 function Get-AttendanceRecord {
     [CmdletBinding()]
     param (
@@ -400,7 +440,8 @@ function Get-AttendanceRecord {
         )]
         [ValidateNotNullOrEmpty()]
         [DateTime]
-        $Date = (Get-Date)
+        $Date = (Get-Date),
+        [switch] $AllowReauthentication
     )
 
     begin {
@@ -411,20 +452,11 @@ function Get-AttendanceRecord {
     process {
         $Year, $Month = $Date.Year, $Date.Month.ToString('00')
         $MyPage = "https://ssl.jobcan.jp/employee/attendance?year=$Year&month=$Month"
-        $Params = @{
-            Method = 'Get'
-            Uri = $MyPage
-            WebSession = $script:MySession
-        }
-        Write-Verbose ($Params | Out-String)
+        $content = Get-AttendancePage -Uri $MyPage -AllowReauthentication:$AllowReauthentication
+        $AllowReauthentication = $false
         try {
-            $Res = Invoke-WebRequest @Params
+            $Records = Find-AttendanceRecord -Content $content
             Write-Host "Succeed to get content. $(Get-DateForDisplay)"
-            if (!$Res) {
-                Write-Error "Failed to get content from  $Attendances."
-                return
-            }
-            $Records = Find-AttendanceRecord -Content $Res.Content
             return $Records
         }
         catch {
@@ -439,11 +471,12 @@ function Test-CanRecord {
     param (
         [Parameter(Mandatory)]
         [ValidateSet('work_start', 'work_end', 'rest_start', 'rest_end')]
-        $TimeRecordEvent
+        $TimeRecordEvent,
+        [switch] $AllowReauthentication
     )
     process {
         $Today = (Get-Date).Date
-        $Records = Get-AttendanceRecord -Date $Today
+        $Records = Get-AttendanceRecord -Date $Today -AllowReauthentication:$AllowReauthentication
         if (-not $Records -or -not $Records.ContainsKey($Today)) {
             throw 'Cannot determine punch eligibility: no attendance record for today.'
         }
@@ -511,20 +544,8 @@ function Send-TimeRecord {
 
     process {
         $MyPage = 'https://ssl.jobcan.jp/employee'
-        $NewSessionParams = @{
-            Method = 'Get'
-            Uri = $MyPage
-            WebSession = $script:MySession
-        }
-        Write-Verbose ($NewSessionParams | Out-String)
-        try {
-            $Res = Invoke-WebRequest @NewSessionParams
-        }
-        catch {
-            Write-Error "Failed to connect $MyPage. $_"
-            throw
-        }
-        $inputs = @([regex]::Matches($Res.Content, '(?is)<input\b[^>]*>') | Where-Object {
+        $content = Get-AttendancePage -Uri $MyPage
+        $inputs = @([regex]::Matches($content, '(?is)<input\b[^>]*>') | Where-Object {
                 (Get-LoginAttribute $_.Value 'name') -eq 'token'
             })
         if ($inputs.Count -ne 1) {
@@ -665,7 +686,8 @@ function Edit-TimeRecord {
         $Notice = '',
         [Parameter(ValueFromPipelineByPropertyName)]
         [switch]
-        $AfterMidnight
+        $AfterMidnight,
+        [switch] $AllowReauthentication
     )
 
     begin {
@@ -673,19 +695,13 @@ function Edit-TimeRecord {
         Write-Verbose ($script:JCSession | Out-String)
 
         $ModifyPage = 'https://ssl.jobcan.jp/employee/adit/modify/'
-        $NewSessionParams = @{
-            Method = 'Get'
-            Uri = $ModifyPage
-            WebSession = $script:MySession
-        }
-        Write-Verbose ($NewSessionParams | Out-String)
+        $content = Get-AttendancePage -Uri $ModifyPage -AllowReauthentication:$AllowReauthentication
         try {
-            $Res = Invoke-WebRequest @NewSessionParams
-            $Match = $res.Content -split "`n" | Select-String -Pattern "name=`"token`".+value=`"(?<token>\S+)`">"
+            $Match = $content -split "`n" | Select-String -Pattern "name=`"token`".+value=`"(?<token>\S+)`">"
             $Token = $Match[0].Matches.Groups[1].Value
-            $Match = $res.Content -split "`n" | Select-String -Pattern "client_id`".+?value=`"(?<client_id>\S+)`""
+            $Match = $content -split "`n" | Select-String -Pattern "client_id`".+?value=`"(?<client_id>\S+)`""
             $ClientId = $Match[0].Matches.Groups[1].Value
-            $Match = $res.Content -split "`n" | Select-String -Pattern "employee_id`".+?value=`"(?<employee_id>\S+)`""
+            $Match = $content -split "`n" | Select-String -Pattern "employee_id`".+?value=`"(?<employee_id>\S+)`""
             $EmployeeId = $Match[0].Matches.Groups[1].Value
             Write-Verbose $Token
             Write-Verbose $ClientId
@@ -746,8 +762,9 @@ function Send-JobCanBeginningWork {
 
     process {
         Restore-JobCanAuthentication
+        $allowReauthentication = $null -ne $script:MySession
         Connect-JobCanCloudAttendance
-        $Recordable = Test-CanRecord work_start
+        $Recordable = Test-CanRecord work_start -AllowReauthentication:$allowReauthentication
         if ($Recordable) {
             Send-TimeRecord -TimeRecordEvent work_start -AditGroupId $AditGroupId
         }
@@ -777,8 +794,9 @@ function Send-JobCanFinishingWork {
 
     process {
         Restore-JobCanAuthentication
+        $allowReauthentication = $null -ne $script:MySession
         Connect-JobCanCloudAttendance
-        $Recordable = Test-CanRecord work_end
+        $Recordable = Test-CanRecord work_end -AllowReauthentication:$allowReauthentication
         if ($Recordable) {
             Send-TimeRecord -TimeRecordEvent work_end -AditGroupId $AditGroupId
         }
@@ -808,8 +826,9 @@ function Send-JobCanBeginningRest {
 
     process {
         Restore-JobCanAuthentication
+        $allowReauthentication = $null -ne $script:MySession
         Connect-JobCanCloudAttendance
-        $Recordable = Test-CanRecord rest_start
+        $Recordable = Test-CanRecord rest_start -AllowReauthentication:$allowReauthentication
         if ($Recordable) {
             Send-TimeRecord -TimeRecordEvent rest_start -AditGroupId $AditGroupId
         }
@@ -839,8 +858,9 @@ function Send-JobCanFinishingRest {
 
     process {
         Restore-JobCanAuthentication
+        $allowReauthentication = $null -ne $script:MySession
         Connect-JobCanCloudAttendance
-        $Recordable = Test-CanRecord rest_end
+        $Recordable = Test-CanRecord rest_end -AllowReauthentication:$allowReauthentication
         if ($Recordable) {
             Send-TimeRecord -TimeRecordEvent rest_end -AditGroupId $AditGroupId
         }
@@ -885,6 +905,7 @@ function Edit-JobCanAttendance {
     begin {
         Write-Host 'start editing.'
         Restore-JobCanAuthentication
+        $allowReauthentication = $null -ne $script:MySession
         Connect-JobCanCloudAttendance
         $Params = @{
             AditGroupId = $AditGroupId
@@ -898,7 +919,8 @@ function Edit-JobCanAttendance {
                 RecordTime = $_
                 AfterMidnight = [bool]$AfterMidnight
             }
-        } | Edit-TimeRecord @Params
+        } | Edit-TimeRecord @Params -AllowReauthentication:$allowReauthentication
+        $allowReauthentication = $false
         $Completed = $true
     }
 
@@ -924,6 +946,7 @@ function Get-JobCanAttendance {
     begin {
         Write-Host 'try to get attendances.'
         Restore-JobCanAuthentication
+        $allowReauthentication = $null -ne $script:MySession
         Connect-JobCanCloudAttendance
         if (-not $Date) {
             $Date = Get-Date
@@ -931,7 +954,8 @@ function Get-JobCanAttendance {
     }
 
     process {
-        $Records = Get-AttendanceRecord -Date $Date
+        $Records = Get-AttendanceRecord -Date $Date -AllowReauthentication:$allowReauthentication
+        $allowReauthentication = $false
         $Result = @()
         $Records.Keys | Sort-Object | ForEach-Object {
             $Result += [PSCustomObject]@{

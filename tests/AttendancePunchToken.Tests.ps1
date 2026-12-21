@@ -22,7 +22,7 @@ Describe 'Punch form token' {
             $posts = [Collections.Generic.List[string]]::new()
             function Invoke-WebRequest($Method, $Uri, $WebSession, $Body) {
                 if ($Method -eq 'Get' -and $Uri -eq 'https://ssl.jobcan.jp/employee') {
-                    return @{ Content = $Html }
+                    return @{ BaseResponse = @{ ResponseUri = [uri]$Uri }; Content = $Html }
                 }
                 if ($Method -eq 'Post' -and $Uri -eq 'https://ssl.jobcan.jp/employee/index/adit') {
                     $posts.Add($Body.token)

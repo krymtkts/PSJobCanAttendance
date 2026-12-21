@@ -38,16 +38,16 @@ Describe 'Attendance eligibility' {
                 if ($Uri -like '*/employee/attendance*') {
                     $requests.Add($Uri)
                     if ($Case -eq 'network error') { throw 'offline' }
-                    if ($Case -eq 'login page') { return @{ Content = '<form>Login</form>' } }
+                    if ($Case -eq 'login page') { return @{ BaseResponse = @{ ResponseUri = [uri]$Uri }; Content = '<form>Login</form>' } }
                     $html = '<table><tr><th>日付</th><th>出勤時刻</th><th>退勤時刻</th><th>勤怠状況</th></tr>'
                     $html += '<tr><td><a href="?year=2025&month=12&day=30">12/30</a></td><td></td><td></td><td>有</td></tr>'
                     if ($Cells) {
                         $html += '<tr><td><a href="?year=2025&amp;month=12&amp;day=31">12/31</a></td>' + $Cells + '<td></td></tr>'
                     }
-                    return @{ Content = $html + '</table>' }
+                    return @{ BaseResponse = @{ ResponseUri = [uri]$Uri }; Content = $html + '</table>' }
                 }
                 if ($Method -eq 'Get' -and $Uri -like '*/employee') {
-                    return @{ Content = '<input name="token" type="hidden" value="dummy">' }
+                    return @{ BaseResponse = @{ ResponseUri = [uri]$Uri }; Content = '<input name="token" type="hidden" value="dummy">' }
                 }
                 if ($Method -eq 'Post' -and $Uri -like '*/employee/index/adit') {
                     $posts.Add($Body.adit_item)

@@ -23,6 +23,8 @@ BeforeAll {
                 Otp = 0
                 Handoffs = 0
                 Lists = 0
+                Reads = [Collections.Generic.List[string]]::new()
+                Posts = 0
                 Failure = ''
                 Output = ''
             }
@@ -32,21 +34,64 @@ BeforeAll {
                 $url = [uri]$Uri
                 if ($url.Host -eq 'id.jobcan.jp' -and $Method -eq 'Get') {
                     $trace.Sessions.Add($WebSession)
+                    if ($trace.Sessions.Count -gt 2) {
+                        throw 'Too many sign-ins'
+                    }
                     return @{ Content = '<form id="new_user"><input name="user[password]"><input name="authenticity_token" value="first"></form>' }
                 }
                 if (![object]::ReferenceEquals($trace.Sessions[-1], $WebSession)) { throw 'Wrong session' }
                 if ($url.Host -eq 'id.jobcan.jp') {
                     if ($Body.ContainsKey('user[password]')) {
                         $trace.Passwords++
+                        if ($Scenario -eq 'noOtp' -and $trace.Passwords -eq 2) {
+                            return @{ Content = 'アカウント情報' }
+                        }
                         return @{ Content = '<form id="edit_user"><input name="authenticity_token" value="second"><input id="user_otp_attempt"></form>' }
                     }
                     return @{ Content = 'アカウント情報' }
                 }
-                $response = @{ BaseResponse = @{ RequestMessage = @{ RequestUri = $url } }; StatusCode = 200 }
+                $response = @{ BaseResponse = [pscustomobject]@{ RequestMessage = @{ RequestUri = $url } }; StatusCode = 200 }
+                if ($Method -eq 'Post') {
+                    $trace.Posts++
+                    if ($Body.token -ne "token-$($trace.Sessions.Count)") {
+                        throw 'Stale form'
+                    }
+                    if ($Scenario -eq 'postLogin') {
+                        return @{ StatusCode = 200; Content = '<html>Sign in</html>' }
+                    }
+                    return @{ StatusCode = 200; Content = '{"result":1}' }
+                }
+                if ($url.AbsolutePath -ne '/jbcoauth/login') {
+                    $trace.Reads.Add($url.PathAndQuery)
+                    $n = $trace.Reads.Count
+                    if ($n -eq 2 -and $Scenario -eq 'offline') {
+                        throw 'Offline'
+                    }
+                    if ($n -eq 2 -and $Scenario -eq 'other') {
+                        $response.BaseResponse.RequestMessage.RequestUri = [uri]'https://example.invalid/login/pc-employee-global'
+                    }
+                    if ($n -eq 2 -and $Scenario -eq 'missingUri') {
+                        $response.BaseResponse = @{ ResponseUri = $null }
+                    }
+                    if (($n -eq 1 -and $Scenario -eq 'fresh') -or
+                        ($n -eq 2 -and $Scenario -in 'expired', 'noOtp', 'punch', 'blocked', 'edit', 'failedRetry', 'legacy') -or
+                        ($n -eq 3 -and $Scenario -in 'lateList', 'lateForm', 'lateEdit') -or
+                        ($n -ge 2 -and $Scenario -eq 'repeated')) {
+                        $login = [uri]'https://ssl.jobcan.jp/login/pc-employee-global'
+                        $response.BaseResponse = if ($Scenario -eq 'legacy') {
+                            @{ ResponseUri = $login }
+                        }
+                        else {
+                            [pscustomobject]@{ RequestMessage = @{ RequestUri = $login } }
+                        }
+                        $response.Content = '<html>Sign in</html>'
+                        return $response
+                    }
+                }
                 switch ($url.AbsolutePath) {
                     '/jbcoauth/login' {
                         $trace.Handoffs++
-                        if ($Scenario -eq 'failed') {
+                        if ($Scenario -eq 'failed' -or ($Scenario -eq 'failedRetry' -and $trace.Handoffs -eq 2)) {
                             $response.BaseResponse.RequestMessage.RequestUri = [uri]'https://ssl.jobcan.jp/login/pc-employee-global'
                             return $response
                         }
@@ -55,6 +100,16 @@ BeforeAll {
                     '/employee/attendance' {
                         $trace.Lists++
                         $response.Content = '<table><tr><th>日付</th><th>出勤時刻</th><th>退勤時刻</th><th>勤怠状況</th></tr><tr><td><a href="?year=2026&month=1&day=2">01/02</a></td><td></td><td></td><td></td></tr></table>'
+                        if ($Scenario -eq 'blocked' -and $trace.Sessions.Count -eq 2) {
+                            $response.Content = $response.Content.Replace('</a></td><td>', '</a></td><td>08:00')
+                        }
+                    }
+                    { $_ -in '/employee', '/employee/adit/modify/' } {
+                        $response.Content = @(
+                            '<input name="token" type="hidden" value="token-{0}">' -f $trace.Sessions.Count
+                            '<input name="client_id" type="hidden" value="1">'
+                            '<input name="employee_id" type="hidden" value="2">'
+                        ) -join [Environment]::NewLine
                     }
                     default { throw 'Unexpected attendance request' }
                 }
@@ -73,7 +128,27 @@ BeforeAll {
                         elseif ($Scenario -eq 'replace') {
                             Set-JobCanAuthentication -Credential ([pscredential]::new('second', $script:JCCredential.Password))
                         }
-                        else { Get-JobCanAttendance }
+                        elseif ($Scenario -in 'punch', 'blocked', 'lateForm', 'postLogin') {
+                            Send-JobCanBeginningWork -AditGroupId 1
+                        }
+                        elseif ($Scenario -in 'edit', 'lateEdit') {
+                            $dates = @((Get-Date), (Get-Date).AddDays(1))
+                            if ($Scenario -eq 'lateEdit') {
+                                $dates | Edit-JobCanAttendance -TimeRecordEvent work_start -AditGroupId 1
+                            }
+                            else {
+                                Edit-JobCanAttendance -RecordTime $dates -TimeRecordEvent work_start -AditGroupId 1
+                            }
+                        }
+                        elseif ($Scenario -eq 'lateList') {
+                            @((Get-Date), (Get-Date)) | Get-JobCanAttendance
+                        }
+                        else {
+                            Get-JobCanAttendance
+                            if ($Scenario -eq 'expired') {
+                                Get-JobCanAttendance
+                            }
+                        }
                     }
                 } 6>&1 | ForEach-Object { $trace.Output += $_.ToString() }
             }
@@ -120,5 +195,56 @@ Describe 'Attendance sessions' {
         $trace = Invoke-SessionScenario $action
         $trace.Failure | Should -BeNullOrEmpty
         $trace.Cached | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Expired attendance sessions' {
+    It 'retries the same read once with a new session: <Scenario>' -ForEach @(
+        @{ Scenario = 'expired'; Posts = 0 }
+        @{ Scenario = 'legacy'; Posts = 0 }
+        @{ Scenario = 'noOtp'; Posts = 0 }
+        @{ Scenario = 'punch'; Posts = 1 }
+        @{ Scenario = 'blocked'; Posts = 0 }
+        @{ Scenario = 'edit'; Posts = 2 }
+    ) {
+        $trace = Invoke-SessionScenario $Scenario
+        $trace.Failure | Should -BeNullOrEmpty
+        $trace.Sessions.Count | Should -Be 2
+        $trace.Passwords | Should -Be 2
+        $trace.Otp | Should -Be (1 + [int]($Scenario -ne 'noOtp'))
+        $trace.Reads[2] | Should -BeExactly $trace.Reads[1]
+        $trace.Posts | Should -Be $Posts
+        [object]::ReferenceEquals($trace.Cached, $trace.Sessions[0]) | Should -BeFalse
+        [object]::ReferenceEquals($trace.Cached, $trace.Sessions[1]) | Should -BeTrue
+        if ($Scenario -eq 'expired') {
+            $trace.Reads.Count | Should -Be 4
+            $trace.Lists | Should -Be 3
+        }
+    }
+
+    It 'stops without restarting the command: <Scenario>' -ForEach @(
+        @{ Scenario = 'fresh'; Logins = 1; Reads = 1; Posts = 0 }
+        @{ Scenario = 'repeated'; Logins = 2; Reads = 3; Posts = 0 }
+        @{ Scenario = 'failedRetry'; Logins = 2; Reads = 2; Posts = 0 }
+        @{ Scenario = 'lateList'; Logins = 1; Reads = 3; Posts = 0 }
+        @{ Scenario = 'lateForm'; Logins = 1; Reads = 3; Posts = 0 }
+        @{ Scenario = 'lateEdit'; Logins = 1; Reads = 3; Posts = 1 }
+        @{ Scenario = 'postLogin'; Logins = 1; Reads = 3; Posts = 1 }
+        @{ Scenario = 'other'; Logins = 1; Reads = 2; Posts = 0 }
+        @{ Scenario = 'missingUri'; Logins = 1; Reads = 2; Posts = 0 }
+        @{ Scenario = 'offline'; Logins = 1; Reads = 2; Posts = 0 }
+    ) {
+        $trace = Invoke-SessionScenario $Scenario
+        $trace.Failure | Should -Not -BeNullOrEmpty
+        $trace.Sessions.Count | Should -Be $Logins
+        $trace.Reads.Count | Should -Be $Reads
+        $trace.Posts | Should -Be $Posts
+        if ($Scenario -eq 'failedRetry') {
+            $trace.Failure | Should -Be 'JobCan attendance sign-in failed.'
+        }
+        $trace.Output | Should -Not -Match 'editing completed!!|began work!!'
+        if ($Scenario -notin 'offline', 'other', 'missingUri', 'postLogin') {
+            $trace.Cached | Should -BeNullOrEmpty
+        }
     }
 }
