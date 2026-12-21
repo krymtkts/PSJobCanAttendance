@@ -54,6 +54,11 @@ BeforeAll {
                     }
                     '/employee/attendance' {
                         $trace.Lists++
+                        if ($Scenario -eq 'expired' -and $trace.Lists -eq 2) {
+                            $response.BaseResponse.RequestMessage.RequestUri = [uri]'https://ssl.jobcan.jp/login/pc-employee-global'
+                            $response.Content = '<html>Sign in</html>'
+                            return $response
+                        }
                         $response.Content = '<table><tr><th>日付</th><th>出勤時刻</th><th>退勤時刻</th><th>勤怠状況</th></tr><tr><td><a href="?year=2026&month=1&day=2">01/02</a></td><td></td><td></td><td></td></tr></table>'
                     }
                     default { throw 'Unexpected attendance request' }
@@ -120,5 +125,15 @@ Describe 'Attendance sessions' {
         $trace = Invoke-SessionScenario $action
         $trace.Failure | Should -BeNullOrEmpty
         $trace.Cached | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Expired attendance sessions' {
+    It 'keeps the expired session when the next command receives a sign-in page' {
+        $trace = Invoke-SessionScenario expired
+        $trace.Failure | Should -Not -BeNullOrEmpty
+        $trace.Lists | Should -Be 2
+        $trace.Sessions.Count | Should -Be 1
+        [object]::ReferenceEquals($trace.Cached, $trace.Sessions[0]) | Should -BeTrue
     }
 }
