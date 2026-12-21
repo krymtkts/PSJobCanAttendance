@@ -110,6 +110,9 @@ BeforeAll {
                             '<input name="client_id" type="hidden" value="1">'
                             '<input name="employee_id" type="hidden" value="2">'
                         ) -join [Environment]::NewLine
+                        if ($url.AbsolutePath -eq '/employee/adit/modify/') {
+                            $response.Content = '<form id="modifyForm" method="POST" action="/employee/adit/insert">' + $response.Content + '</form>'
+                        }
                     }
                     default { throw 'Unexpected attendance request' }
                 }
