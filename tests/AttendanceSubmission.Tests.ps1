@@ -30,7 +30,11 @@ Describe 'Attendance submission results' {
                         '<input name="client_id" type="hidden" value="1">'
                         '<input name="employee_id" type="hidden" value="2">'
                     )
-                    return @{ BaseResponse = @{ ResponseUri = [uri]$Uri }; Content = $fields -join [Environment]::NewLine }
+                    $content = $fields -join [Environment]::NewLine
+                    if ($Uri -like '*/adit/modify/') {
+                        $content = '<form id="modifyForm" method="POST" action="/employee/adit/insert">' + $content + '</form>'
+                    }
+                    return @{ BaseResponse = @{ ResponseUri = [uri]$Uri }; Content = $content }
                 }
                 $path = 'adit/insert'
                 if ($Case -eq 'punch') {
@@ -135,13 +139,28 @@ Describe 'Attendance edit form' {
             '<input name="token" type="hidden" value="dummy">' +
             '<input name="client_id" type="hidden" value="1">' +
             '<input name="employee_id" type="hidden" value="2"></form>'
+        $other = $form.Replace('modifyForm', 'logs-form').Replace('dummy', 'decoy').Replace('value="1"', 'value="3"').Replace('value="2"', 'value="4"')
     }
 
-    It 'sends the employee ID as the token for <Case>' -ForEach @(
-        @{ Case = 'fields on one line'; Html = $form }
+    It 'checks the registration form: <Case>' -ForEach @(
+        @{ Case = 'fields on one line'; Html = $form; Valid = $true }
+        @{ Case = 'other forms first'; Html = ($other * 6) + $form; Valid = $true }
+        @{ Case = 'comments and scripts'; Html = "<!--$form--><script>$form</script>$form"; Valid = $true }
+        @{ Case = 'reordered attributes'; Html = $form.Replace('name="token" type="hidden" value="dummy"', "value='dummy'`n name='token'"); Valid = $true }
+        @{ Case = 'missing form'; Html = $other; Valid = $false }
+        @{ Case = 'duplicate form'; Html = $form + $form; Valid = $false }
+        @{ Case = 'wrong action'; Html = $form.Replace('/insert', '/delete'); Valid = $false }
+        @{ Case = 'query only'; Html = $form.Replace('/employee/', '/other?next=/employee/'); Valid = $false }
+        @{ Case = 'wrong method'; Html = $form.Replace('POST', 'GET'); Valid = $false }
+        @{ Case = 'unclosed form'; Html = $form.Replace('</form>', '') + $other; Valid = $false }
+        'token', 'client_id', 'employee_id' | ForEach-Object {
+            @{ Case = "missing $_"; Html = $other + $form.Replace($_, 'unrelated'); Valid = $false }
+            @{ Case = "duplicate $_"; Html = $form.Replace('</form>', ('<input name="{0}" value="extra"></form>' -f $_)); Valid = $false }
+            @{ Case = "empty $_"; Html = $form.Replace(('name="{0}" type="hidden" value=' -f $_), ('name="{0}" value=" " data-other=' -f $_)); Valid = $false }
+        }
     ) {
         & $module {
-            param([string] $Html)
+            param([string] $Html, [bool] $Valid)
             function Restore-JobCanAuthentication {}
             function Connect-JobCanCloudAttendance {}
             $posts = [Collections.Generic.List[hashtable]]::new()
@@ -156,11 +175,27 @@ Describe 'Attendance edit form' {
                 throw "Unexpected request to $Uri"
             }
 
-            Edit-JobCanAttendance -RecordTime ([datetime]::new(2026, 1, 2, 9, 0, 0)) -TimeRecordEvent work_start -AditGroupId 1 6>$null
+            $messages = [Collections.Generic.List[string]]::new()
+            $failure = $null
+            try {
+                Edit-JobCanAttendance -RecordTime ([datetime]::new(2026, 1, 2, 9, 0, 0)) -TimeRecordEvent work_start -AditGroupId 1 -ErrorAction Stop 6>&1 |
+                    ForEach-Object { $messages.Add($_.ToString()) }
+            }
+            catch {
+                $failure = $_.Exception.Message
+            }
+            if (!$Valid) {
+                $failure | Should -BeLike '*attendance edit*'
+                $failure | Should -Not -Match 'dummy|decoy|extra'
+                $posts.Count | Should -Be 0
+                ($messages -join ' ') | Should -Not -Match 'editing completed!!'
+                return
+            }
+            $failure | Should -BeNullOrEmpty
             $posts.Count | Should -Be 1
-            $posts[0].token | Should -BeExactly '2'
+            $posts[0].token | Should -BeExactly 'dummy'
             $posts[0].client_id | Should -BeExactly '1'
             $posts[0].employee_id | Should -BeExactly '2'
-        } $Html
+        } $Html $Valid
     }
 }

@@ -660,6 +660,55 @@ function New-AttendanceEditRequestBody {
     }
 }
 
+function Get-AttendanceEditForm {
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Content
+    )
+
+    $html = $Content -replace '(?is)<!--.*?-->|<(script|style)\b[^>]*>.*?</\1\s*>', ''
+    $forms = @([regex]::Matches($html, '(?is)<form\b[^>]*>') | Where-Object {
+            (Get-LoginAttribute $_.Value 'id') -ceq 'modifyForm'
+        })
+    if ($forms.Count -ne 1) {
+        throw 'Missing or ambiguous attendance edit form.'
+    }
+
+    $form = $forms[0]
+    $action = Get-LoginAttribute $form.Value 'action'
+    if ((Get-LoginAttribute $form.Value 'method') -ne 'POST' -or
+        !$action -or ($action -split '[?#]', 2)[0] -cnotmatch '/adit/insert/?$') {
+        throw 'Unexpected attendance edit form target.'
+    }
+
+    # Stop at the next form boundary so a missing closing tag cannot mix fields.
+    $tail = $html.Substring($form.Index + $form.Length)
+    $boundary = [regex]::Match($tail, '(?i)</?form\b[^>]*>')
+    if (!$boundary.Value.StartsWith('</')) {
+        throw 'Unclosed attendance edit form.'
+    }
+    $inputs = [regex]::Matches($tail.Substring(0, $boundary.Index), '(?is)<input\b[^>]*>')
+    $fields = @{}
+    'token', 'client_id', 'employee_id' | ForEach-Object {
+        $name = $_
+        $items = @($inputs | Where-Object { (Get-LoginAttribute $_.Value 'name') -ceq $name })
+        if ($items.Count -ne 1) {
+            throw "Missing or ambiguous attendance edit field: $name."
+        }
+        $value = Get-LoginAttribute $items[0].Value 'value'
+        if ([string]::IsNullOrWhiteSpace($value)) {
+            throw "Empty attendance edit field: $name."
+        }
+        $fields[$name] = $value
+    }
+    return @{
+        Token = $fields.token
+        ClientId = $fields.client_id
+        EmployeeId = $fields.employee_id
+    }
+}
+
 function Edit-TimeRecord {
     [CmdletBinding()]
     param (
@@ -692,21 +741,7 @@ function Edit-TimeRecord {
 
         $ModifyPage = 'https://ssl.jobcan.jp/employee/adit/modify/'
         $content = Get-AttendancePage -Uri $ModifyPage -AllowReauthentication:$AllowReauthentication
-        try {
-            $Match = $content -split "`n" | Select-String -Pattern "name=`"token`".+value=`"(?<token>\S+)`">"
-            $Token = $Match[0].Matches.Groups[1].Value
-            $Match = $content -split "`n" | Select-String -Pattern "client_id`".+?value=`"(?<client_id>\S+)`""
-            $ClientId = $Match[0].Matches.Groups[1].Value
-            $Match = $content -split "`n" | Select-String -Pattern "employee_id`".+?value=`"(?<employee_id>\S+)`""
-            $EmployeeId = $Match[0].Matches.Groups[1].Value
-            Write-Verbose $Token
-            Write-Verbose $ClientId
-            Write-Verbose $EmployeeId
-        }
-        catch {
-            Write-Error "Failed to connect $ModifyPage. $_"
-            throw
-        }
+        $fields = Get-AttendanceEditForm -Content $content
     }
 
     process {
@@ -714,14 +749,11 @@ function Edit-TimeRecord {
         $BodyParams = @{
             TimeRecordEvent = $TimeRecordEvent
             RecordTime = $RecordTime
-            Token = $Token
-            ClientId = $ClientId
-            EmployeeId = $EmployeeId
             AditGroupId = $AditGroupId
             Notice = $Notice
             AfterMidnight = $AfterMidnight
         }
-        $Body = New-AttendanceEditRequestBody @BodyParams
+        $Body = New-AttendanceEditRequestBody @BodyParams @fields
         $RecordParams = @{
             Method = 'Post'
             Uri = $TimeRecorder
