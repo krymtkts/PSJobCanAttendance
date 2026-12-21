@@ -15,6 +15,7 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 - Stop punches when the attendance record for today is missing or unreadable.
 - Send the correct form token when JobCan requests a one-time password.
 - Allow sign-in to continue when JobCan skips the one-time password prompt.
+- Reuse the signed-in session across commands in the same module instance. Reload the module to sign in again after expiration.
 
 ## [1.2.0] - 2025-03-02
 
