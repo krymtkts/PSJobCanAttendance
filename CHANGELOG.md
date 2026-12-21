@@ -17,6 +17,7 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 - Send the correct form token when JobCan requests a one-time password.
 - Allow sign-in to continue when JobCan skips the one-time password prompt.
 - Reuse the signed-in session across commands in the same module instance. Reload the module to sign in again after expiration.
+- Only report success when JobCan confirms a punch or edit. Stop batch edits at the first unconfirmed result.
 
 ## [1.2.0] - 2025-03-02
 

@@ -51,7 +51,7 @@ Describe 'Attendance eligibility' {
                 }
                 if ($Method -eq 'Post' -and $Uri -like '*/employee/index/adit') {
                     $posts.Add($Body.adit_item)
-                    return @{ Content = 'ok' }
+                    return @{ StatusCode = 200; Content = '{"result":1,"state":3,"current_status":"working"}' }
                 }
                 throw "Unexpected request to $Uri"
             }
