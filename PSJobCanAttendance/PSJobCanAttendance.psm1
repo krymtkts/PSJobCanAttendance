@@ -492,14 +492,22 @@ function Send-TimeRecord {
         Write-Verbose ($NewSessionParams | Out-String)
         try {
             $Res = Invoke-WebRequest @NewSessionParams
-            $Match = $Res.Content -split "`n" | Select-String -Pattern "name=`"token`".+value=`"(?<token>\S+)`">"
-            $Token = $Match[0].Matches.Groups[1].Value
-            Write-Verbose $Token
         }
         catch {
             Write-Error "Failed to connect $MyPage. $_"
             throw
         }
+        $inputs = @([regex]::Matches($Res.Content, '(?is)<input\b[^>]*>') | Where-Object {
+                (Get-LoginAttribute $_.Value 'name') -eq 'token'
+            })
+        if ($inputs.Count -ne 1) {
+            throw 'Missing or ambiguous punch token.'
+        }
+        $Token = Get-LoginAttribute $inputs[0].Value 'value'
+        if ([string]::IsNullOrWhiteSpace($Token)) {
+            throw 'Empty punch token.'
+        }
+
         $TimeRecorder = 'https://ssl.jobcan.jp/employee/index/adit'
 
         $Body = @{
@@ -516,8 +524,6 @@ function Send-TimeRecord {
             WebSession = $MySession
             Body = $Body
         }
-        Write-Verbose ($LoginParams | Out-String)
-        Write-Verbose ($Body | Out-String)
         try {
             $Res = Invoke-WebRequest @LoginParams
             Write-Host "Succeed to send time record. $TimeRecordEvent $(Get-DateForDisplay)"

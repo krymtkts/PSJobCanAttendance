@@ -47,7 +47,7 @@ Describe 'Attendance eligibility' {
                     return @{ Content = $html + '</table>' }
                 }
                 if ($Method -eq 'Get' -and $Uri -like '*/employee') {
-                    return @{ Content = 'name="token" type="hidden" value="dummy">' }
+                    return @{ Content = '<input name="token" type="hidden" value="dummy">' }
                 }
                 if ($Method -eq 'Post' -and $Uri -like '*/employee/index/adit') {
                     $posts.Add($Body.adit_item)

@@ -7,9 +7,15 @@ BeforeAll {
 }
 
 Describe 'Punch form token' {
-    It 'sends the captured value for <Case>' -ForEach @(
+    It 'checks the token before sending a punch: <Case>' -ForEach @(
         @{ Case = 'single input'; Html = '<input name="token" type="hidden" value="dummy">'; Expected = 'dummy' }
-        @{ Case = 'later option'; Html = '<input name="token" type="hidden" value="dummy"><select><option value="10">Group</option></select>'; Expected = '10' }
+        @{ Case = 'later option'; Html = '<input name="token" type="hidden" value="dummy"><select><option value="10">Group</option></select>'; Expected = 'dummy' }
+        @{ Case = 'reordered attributes'; Html = "<INPUT value='dummy' `n NAME='token' />"; Expected = 'dummy' }
+        @{ Case = 'missing'; Html = '<input name="other" value="10">'; Expected = $null }
+        @{ Case = 'missing value'; Html = '<input name="token"><option value="10">'; Expected = $null }
+        @{ Case = 'empty'; Html = '<input name="token" value="">'; Expected = $null }
+        @{ Case = 'blank'; Html = '<input name="token" value=" ">'; Expected = $null }
+        @{ Case = 'duplicate'; Html = '<input name="token" value="first"><input name="token" value="second">'; Expected = $null }
     ) {
         & $module {
             param($Html, $Expected)
@@ -25,7 +31,14 @@ Describe 'Punch form token' {
                 throw "Unexpected request to $Uri"
             }
 
-            Send-TimeRecord -TimeRecordEvent work_end -AditGroupId 10 6>$null
+            if ($null -eq $Expected) {
+                { Send-TimeRecord -TimeRecordEvent work_end -AditGroupId 10 6>$null } |
+                    Should -Throw '*punch token*'
+                $posts.Count | Should -Be 0
+                return
+            }
+            $messages = Send-TimeRecord -TimeRecordEvent work_end -AditGroupId 10 -Verbose 4>&1 6>$null
+            ($messages | Out-String) | Should -Not -Match 'dummy'
             $posts.Count | Should -Be 1
             $posts[0] | Should -BeExactly $Expected
         } $Html $Expected
