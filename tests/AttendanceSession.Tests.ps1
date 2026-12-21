@@ -175,13 +175,13 @@ BeforeAll {
 }
 
 Describe 'Attendance sessions' {
-    It 'emits empty verbose messages while reusing a session for reads, punches and edits' {
+    It 'reuses a session for reads, punches and edits without empty verbose messages' {
         $trace = Invoke-SessionScenario verbose
         $trace.Failure | Should -BeNullOrEmpty
         $trace.Sessions.Count | Should -Be 1
         $trace.Lists | Should -Be 2
         $trace.Posts | Should -Be 2
-        $trace.EmptyMessages | Should -Be 4
+        $trace.EmptyMessages | Should -Be 0
     }
 
     It 'reuses the authenticated session across independent commands' {
