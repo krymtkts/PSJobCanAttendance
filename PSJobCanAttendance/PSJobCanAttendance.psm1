@@ -104,12 +104,13 @@ function Invoke-JobCanLoginRequest {
     param([hashtable] $Request)
 
     try {
-        $response = Invoke-WebRequest @Request
+        $response = Invoke-WebRequest @Request -Verbose:$false
     }
     catch {
         # NOTE: The response body in a web exception may contain credentials or tokens.
         throw "JobCan sign-in request failed ($($Request.Method))."
     }
+    Write-Verbose "Sign-in $($Request.Method.ToUpperInvariant()) HTTP $([int]$response.StatusCode)"
     return $response.Content -replace '(?is)<!--.*?-->|<(script|style)\b[^>]*>.*?</\1>', ''
 }
 
@@ -185,7 +186,7 @@ function Set-JobCanOtpProvider {
         [scriptblock]
         $OtpProvider
     )
-    if ($PSCmdlet.ShouldProcess("set otp provider. '$OtpProvider'")) {
+    if ($PSCmdlet.ShouldProcess('JobCan OTP provider')) {
         $script:OtpProvider = $OtpProvider
     }
 }
@@ -279,11 +280,12 @@ function Connect-JobCanCloudAttendance {
             WebSession = $session
         }
         try {
-            $response = Invoke-WebRequest @Params -ErrorAction Stop
+            $response = Invoke-WebRequest @Params -ErrorAction Stop -Verbose:$false
         }
         catch {
             throw 'JobCan attendance request failed.'
         }
+        Write-Verbose "Attendance sign-in GET HTTP $([int]$response.StatusCode)"
         $uri = $response.BaseResponse.RequestMessage.RequestUri
         if (!$uri) {
             $uri = $response.BaseResponse.ResponseUri # Windows PowerShell 5.1
@@ -400,11 +402,12 @@ function Get-AttendancePage {
 
     for ($attempt = 0; $attempt -le 1; $attempt++) {
         try {
-            $response = Invoke-WebRequest -Method Get -Uri $Uri.AbsoluteUri -WebSession $script:MySession -ErrorAction Stop
+            $response = Invoke-WebRequest -Method Get -Uri $Uri.AbsoluteUri -WebSession $script:MySession -ErrorAction Stop -Verbose:$false
         }
         catch {
             throw [System.InvalidOperationException]::new('Failed to get time record.', $_.Exception)
         }
+        Write-Verbose "Attendance GET HTTP $([int]$response.StatusCode)"
         $base = $response.BaseResponse
         $finalUri = if ($base.PSObject.Properties['RequestMessage']) {
             $base.RequestMessage.RequestUri
@@ -442,10 +445,6 @@ function Get-AttendanceRecord {
         $Date = (Get-Date),
         [switch] $AllowReauthentication
     )
-
-    begin {
-        Write-Verbose ($script:MySession | Out-String)
-    }
 
     process {
         $Year, $Month = $Date.Year, $Date.Month.ToString('00')
@@ -526,11 +525,12 @@ function Invoke-AttendanceSubmission {
     )
 
     try {
-        $response = Invoke-WebRequest @Request -ErrorAction Stop
+        $response = Invoke-WebRequest @Request -ErrorAction Stop -Verbose:$false
     }
     catch {
         throw [System.InvalidOperationException]::new($FailureMessage, $_.Exception)
     }
+    Write-Verbose "Attendance POST HTTP $([int]$response.StatusCode)"
     if (!(Test-AttendanceSubmission -StatusCode $response.StatusCode -Content $response.Content)) {
         throw $FailureMessage
     }
@@ -553,10 +553,6 @@ function Send-TimeRecord {
         [string]
         $Notice = ''
     )
-
-    begin {
-        Write-Verbose ($script:MySession | Out-String)
-    }
 
     process {
         $MyPage = 'https://ssl.jobcan.jp/employee'
@@ -748,8 +744,6 @@ function Edit-TimeRecord {
     )
 
     begin {
-        Write-Verbose ($script:MySession | Out-String)
-
         $ModifyPage = 'https://ssl.jobcan.jp/employee/adit/modify/'
         $content = Get-AttendancePage -Uri $ModifyPage -AllowReauthentication:$AllowReauthentication
         $fields = Get-AttendanceEditForm -Content $content
@@ -771,8 +765,6 @@ function Edit-TimeRecord {
             WebSession = $MySession
             Body = $Body
         }
-        Write-Verbose ($RecordParams | Out-String)
-        Write-Verbose ($Body | Out-String)
         $failureMessage = "Could not confirm $TimeRecordEvent at $($RecordTime.ToString('yyyy-MM-dd HH:mm')). Check the edit history before retrying."
         Invoke-AttendanceSubmission -Request $RecordParams -FailureMessage $failureMessage
         Write-Host "Succeed to send time record. $TimeRecordEvent $($Body.year)-$($Body.month)-$($Body.day) $($Body.time)"
