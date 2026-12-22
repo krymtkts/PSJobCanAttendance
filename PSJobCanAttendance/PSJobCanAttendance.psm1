@@ -478,23 +478,14 @@ function Get-AttendanceRecord {
     }
 }
 
-function Get-WorkPunchHistory {
+function Get-PunchHistoryRow {
     [OutputType([PSCustomObject])]
     param(
         [Parameter(Mandatory)]
-        [string] $Content,
-        [Parameter(Mandatory)]
-        [datetime] $Date
+        [string] $Content
     )
 
     $html = $Content -replace '(?is)<!--.*?-->|<(script|style)\b[^>]*>.*?</\1\s*>', ''
-    $fields = Get-AttendanceEditField -Content $html -Names year, month, day
-    if ($fields.year -cnotmatch '^[0-9]{4}$' -or $fields.month -cnotmatch '^[0-9]{1,2}$' -or
-        $fields.day -cnotmatch '^[0-9]{1,2}$' -or $Date.Year -ne [int]$fields.year -or
-        $Date.Month -ne [int]$fields.month -or $Date.Day -ne [int]$fields.day) {
-        throw 'Cannot determine punch eligibility: unexpected history date.'
-    }
-
     $lists = @([regex]::Matches($html, '(?is)<div\b[^>]*>') | Where-Object {
             (Get-LoginAttribute $_.Value 'id') -ceq 'logs-table'
         })
@@ -528,22 +519,46 @@ function Get-WorkPunchHistory {
         if ($cells.Count -ne $headers.Count) {
             throw 'Cannot determine punch eligibility: unexpected punch history row.'
         }
-        $event = Get-AttendanceCellText $cells[$columns['打刻区分']].Groups[1].Value
         $clock = $cells[$columns['時刻']].Groups[1].Value
-        $time = Get-AttendanceCellText $clock
-        $status = Get-AttendanceCellText $cells[$columns['修正・削除・取下げ']].Groups[1].Value
-        if ($time -notmatch '^(?:[0-3][0-9]|4[0-7]):[0-5][0-9]$') {
+        [PSCustomObject]@{
+            Event = Get-AttendanceCellText $cells[$columns['打刻区分']].Groups[1].Value
+            Time = Get-AttendanceCellText $clock
+            Status = Get-AttendanceCellText $cells[$columns['修正・削除・取下げ']].Groups[1].Value
+            HasStrike = $clock -match '<s\b'
+            IsFullyStruck = $clock -match '^\s*<s>\d\d:\d\d</s>\s*(?:<br\s*/?>)?\s*$'
+        }
+    }
+}
+
+function Get-WorkPunchHistory {
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Content,
+        [Parameter(Mandatory)]
+        [datetime] $Date
+    )
+
+    $fields = Get-AttendanceEditField -Content $Content -Names year, month, day
+    if ($fields.year -cnotmatch '^[0-9]{4}$' -or $fields.month -cnotmatch '^[0-9]{1,2}$' -or
+        $fields.day -cnotmatch '^[0-9]{1,2}$' -or $Date.Year -ne [int]$fields.year -or
+        $Date.Month -ne [int]$fields.month -or $Date.Day -ne [int]$fields.day) {
+        throw 'Cannot determine punch eligibility: unexpected history date.'
+    }
+
+    Get-PunchHistoryRow -Content $Content | ForEach-Object {
+        if ($_.Time -notmatch '^(?:[0-3][0-9]|4[0-7]):[0-5][0-9]$') {
             throw 'Cannot determine punch eligibility: invalid punch time.'
         }
-        if (!$event -and $clock -match '^\s*<s>\d\d:\d\d</s>\s*(?:<br\s*/?>)?\s*$' -and $status -eq '-') {
+        if (!$_.Event -and $_.IsFullyStruck -and $_.Status -eq '-') {
             return
         }
-        if ($event -notin '出勤', '退勤', '休憩開始', '休憩終了' -or $clock -match '<s\b' -or
-            ($status -replace '\s', '') -notmatch '^(?:承認済み|-)(?:通信中)?(?:修正)?(?:削除)?$') {
+        if ($_.Event -notin '出勤', '退勤', '休憩開始', '休憩終了' -or $_.HasStrike -or
+            ($_.Status -replace '\s', '') -notmatch '^(?:承認済み|-)(?:通信中)?(?:修正)?(?:削除)?$') {
             throw 'Cannot determine punch eligibility: unknown or pending punch.'
         }
-        if ($event -in '出勤', '退勤') {
-            [PSCustomObject]@{ Event = $event; Time = $time }
+        if ($_.Event -in '出勤', '退勤') {
+            [PSCustomObject]@{ Event = $_.Event; Time = $_.Time }
         }
     }
 }
