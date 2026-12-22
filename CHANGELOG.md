@@ -14,14 +14,16 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 - Attendance edits use the punch date by default.
 - Reuse the signed-in session across commands in the same module instance.
-- Stop punches when the attendance record for today is missing or unreadable.
+- Check daily punch history before clocking in or out. Clock in again after a recorded clock-out.
+- Stop work punches if the history is unclear or contains a future clock-in or clock-out.
+- Stop break punches when today's attendance record is missing or unreadable.
 - Stop batch edits at the first unconfirmed result.
 
 ### Fixed
 
 - Keep session details, request bodies and OTP provider code out of verbose output.
 - Fix missing records in `Get-JobCanAttendance`, including holidays and shifts in progress.
-- Prevent duplicate clock-ins and allow clock-outs after clocking in.
+- Prevent duplicate clock-outs even when the attendance sheet still shows a shift in progress.
 - Send the correct punch token even when a group option follows it on the same line. Stop before sending if the token is missing or ambiguous.
 - Send the correct form token when JobCan requests a one-time password.
 - Allow sign-in to continue when JobCan skips the one-time password prompt.
