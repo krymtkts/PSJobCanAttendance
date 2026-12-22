@@ -530,7 +530,7 @@ function Get-PunchHistoryRow {
     }
 }
 
-function Get-WorkPunchHistory {
+function Get-PunchHistory {
     [OutputType([PSCustomObject])]
     param(
         [Parameter(Mandatory)]
@@ -557,9 +557,7 @@ function Get-WorkPunchHistory {
             ($_.Status -replace '\s', '') -notmatch '^(?:承認済み|-)(?:通信中)?(?:修正)?(?:削除)?$') {
             throw 'Cannot determine punch eligibility: unknown or pending punch.'
         }
-        if ($_.Event -in '出勤', '退勤') {
-            [PSCustomObject]@{ Event = $_.Event; Time = $_.Time }
-        }
+        [PSCustomObject]@{ Event = $_.Event; Time = $_.Time }
     }
 }
 
@@ -570,17 +568,15 @@ function Test-WorkPunch {
         [ValidateSet('work_start', 'work_end')]
         [string] $TimeRecordEvent,
         [Parameter(Mandatory)]
-        [datetime] $Now,
-        [switch] $AllowReauthentication,
-        [switch] $Quiet
+        [AllowEmptyCollection()]
+        [PSCustomObject[]] $History,
+        [Parameter(Mandatory)]
+        [string] $CurrentTime
     )
 
-    $uri = 'https://ssl.jobcan.jp/employee/adit/modify/?year={0}&month={1}&day={2}' -f $Now.Year, $Now.Month, $Now.Day
-    $content = Get-AttendancePage -Uri $uri -AllowReauthentication:$AllowReauthentication -Quiet:$Quiet
-    $history = @(Get-WorkPunchHistory -Content $content -Date $Now | Sort-Object Time)
     $working = $false
     $lastTime = $null
-    $history | ForEach-Object {
+    $History | Where-Object Event -In '出勤', '退勤' | ForEach-Object {
         $clockIn = $_.Event -eq '出勤'
         if ($_.Time -eq $lastTime -or $clockIn -eq $working) {
             throw 'Cannot determine punch eligibility: inconsistent work punches.'
@@ -588,14 +584,90 @@ function Test-WorkPunch {
         $working = $clockIn
         $lastTime = $_.Time
     }
-    Write-JobCanMessage "Succeed to get content. $(Get-DateForDisplay)" -Quiet:$Quiet
-    if ($lastTime -gt $Now.ToString('HH:mm', [cultureinfo]::InvariantCulture)) {
+    if ($lastTime -gt $CurrentTime) {
         return $false
     }
     if ($TimeRecordEvent -eq 'work_start') {
         return -not $working
     }
     return $working
+}
+
+function Test-BreakPunch {
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('rest_start', 'rest_end')]
+        [string] $TimeRecordEvent,
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [PSCustomObject[]] $History,
+        [Parameter(Mandatory)]
+        [string] $CurrentTime
+    )
+
+    $working = $false
+    $onBreak = $false
+    $lastTime = $null
+    $History | ForEach-Object {
+        if ($_.Time -eq $lastTime) {
+            throw 'Cannot determine break eligibility: multiple punches in the same minute.'
+        }
+        $lastTime = $_.Time
+        if ($_.Time -gt $CurrentTime) {
+            return
+        }
+
+        switch ($_.Event) {
+            '出勤' {
+                if ($working) {
+                    throw 'Cannot determine break eligibility: repeated clock-in.'
+                }
+                $working = $true
+            }
+            '退勤' {
+                if (!$working -or $onBreak) {
+                    throw 'Cannot determine break eligibility: unexpected clock-out.'
+                }
+                $working = $false
+            }
+            '休憩開始' {
+                if (!$working -or $onBreak) {
+                    throw 'Cannot determine break eligibility: unexpected break start.'
+                }
+                $onBreak = $true
+            }
+            '休憩終了' {
+                if (!$onBreak) {
+                    throw 'Cannot determine break eligibility: missing break start.'
+                }
+                $onBreak = $false
+            }
+        }
+    }
+
+    # Only a leading future end closes the current break. Later pairs are independent.
+    $scheduled = @($History | Where-Object {
+            $_.Time -gt $CurrentTime -and $_.Event -in '休憩開始', '休憩終了'
+        })
+    $previousEvent = $null
+    $scheduled | ForEach-Object {
+        if ($_.Event -eq $previousEvent) {
+            throw 'Cannot determine break eligibility: repeated scheduled break punch.'
+        }
+        $previousEvent = $_.Event
+    }
+    $hasScheduledEnd = $scheduled.Count -gt 0 -and $scheduled[0].Event -eq '休憩終了'
+    if ($hasScheduledEnd -and !$onBreak) {
+        throw 'Cannot determine break eligibility: missing scheduled break start.'
+    }
+    if (!$working -or $hasScheduledEnd -or $CurrentTime -in $History.Time) {
+        return $false
+    }
+    if ($TimeRecordEvent -eq 'rest_start') {
+        return -not $onBreak
+    }
+    return $onBreak
 }
 
 function Test-CanRecord {
@@ -609,20 +681,21 @@ function Test-CanRecord {
     )
     process {
         $now = Get-Date
-        if ($TimeRecordEvent -in 'work_start', 'work_end') {
-            return Test-WorkPunch -TimeRecordEvent $TimeRecordEvent -Now $now -AllowReauthentication:$AllowReauthentication -Quiet:$Quiet
+        $uri = 'https://ssl.jobcan.jp/employee/adit/modify/?year={0}&month={1}&day={2}' -f $now.Year, $now.Month, $now.Day
+        $content = Get-AttendancePage -Uri $uri -AllowReauthentication:$AllowReauthentication -Quiet:$Quiet
+        $params = @{
+            TimeRecordEvent = $TimeRecordEvent
+            History = @(Get-PunchHistory -Content $content -Date $now | Sort-Object Time)
+            CurrentTime = $now.ToString('HH:mm', [cultureinfo]::InvariantCulture)
         }
-        $Today = $now.Date
-        $Records = Get-AttendanceRecord -Date $Today -AllowReauthentication:$AllowReauthentication -Quiet:$Quiet
-        if (-not $Records -or -not $Records.ContainsKey($Today)) {
-            throw 'Cannot determine punch eligibility: no attendance record for today.'
+        $allowed = if ($TimeRecordEvent -in 'work_start', 'work_end') {
+            Test-WorkPunch @params
         }
-
-        $Record = $Records[$Today]
-        if ($Record.End -and -not $Record.Start) {
-            throw 'Cannot determine punch eligibility: clock-out without a clock-in.'
+        else {
+            Test-BreakPunch @params
         }
-        return $Record.Start -and -not $Record.End
+        Write-JobCanMessage "Succeed to get content. $(Get-DateForDisplay)" -Quiet:$Quiet
+        return $allowed
     }
 }
 
@@ -1017,7 +1090,7 @@ function Send-JobCanBeginningRest {
             Write-JobCanMessage 'began rest!! 😪' -Quiet:$Quiet
         }
         else {
-            Write-JobCanMessage "Cannot record. It's already begun. 😅" -Quiet:$Quiet
+            Write-JobCanMessage 'Cannot record. A break cannot start now. 😅' -Quiet:$Quiet
         }
     }
 }
@@ -1050,7 +1123,7 @@ function Send-JobCanFinishingRest {
             Write-JobCanMessage 'finished rest!! 😭' -Quiet:$Quiet
         }
         else {
-            Write-JobCanMessage 'Cannot record. It was already over. 😅' -Quiet:$Quiet
+            Write-JobCanMessage 'Cannot record. A break cannot end now. 😅' -Quiet:$Quiet
         }
     }
 }
