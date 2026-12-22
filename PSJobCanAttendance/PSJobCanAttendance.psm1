@@ -478,6 +478,111 @@ function Get-AttendanceRecord {
     }
 }
 
+function Get-WorkPunchHistory {
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Content,
+        [Parameter(Mandatory)]
+        [datetime] $Date
+    )
+
+    $html = $Content -replace '(?is)<!--.*?-->|<(script|style)\b[^>]*>.*?</\1\s*>', ''
+    $fields = Get-AttendanceEditField -Content $html -Names year, month, day
+    if ($fields.year -cnotmatch '^[0-9]{4}$' -or $fields.month -cnotmatch '^[0-9]{1,2}$' -or
+        $fields.day -cnotmatch '^[0-9]{1,2}$' -or $Date.Year -ne [int]$fields.year -or
+        $Date.Month -ne [int]$fields.month -or $Date.Day -ne [int]$fields.day) {
+        throw 'Cannot determine punch eligibility: unexpected history date.'
+    }
+
+    $lists = @([regex]::Matches($html, '(?is)<div\b[^>]*>') | Where-Object {
+            (Get-LoginAttribute $_.Value 'id') -ceq 'logs-table'
+        })
+    if ($lists.Count -ne 1) {
+        throw 'Cannot determine punch eligibility: missing or ambiguous punch history.'
+    }
+    $tail = $html.Substring($lists[0].Index + $lists[0].Length)
+    # Only the explicit empty state means there are no punches.
+    if ($tail -match '^\s*<div\b[^>]*\bjbc-text-muted\b[^>]*>\s*打刻一覧\s*</div>\s*</div>') {
+        return
+    }
+    $table = [regex]::Match($tail, '(?is)^\s*(?<wrap><div\b[^>]*>\s*)?<table\b[^>]*>(.*?)</table>\s*(?(wrap)</div>\s*)</div>')
+    $rows = [regex]::Matches($table.Groups[1].Value, '(?is)<tr\b[^>]*>(.*?)</tr>')
+    if ($rows.Count -lt 2 -or $rows.Count -ne [regex]::Matches($table.Value, '(?i)<tr\b').Count) {
+        throw 'Cannot determine punch eligibility: invalid punch history.'
+    }
+    $headers = [regex]::Matches($rows[0].Groups[1].Value, '(?is)<th\b[^>]*>(.*?)</th>')
+    $columns = @{}
+    for ($i = 0; $i -lt $headers.Count; $i++) {
+        $label = (Get-AttendanceCellText $headers[$i].Groups[1].Value) -replace '\s', ''
+        if ($label -in '打刻区分', '時刻', '修正・削除・取下げ') {
+            $columns.Add($label, $i)
+        }
+    }
+    if ($columns.Count -ne 3) {
+        throw 'Cannot determine punch eligibility: missing punch history columns.'
+    }
+
+    $rows | Select-Object -Skip 1 | ForEach-Object {
+        $cells = [regex]::Matches($_.Groups[1].Value, '(?is)<td\b[^>]*>(.*?)</td>')
+        if ($cells.Count -ne $headers.Count) {
+            throw 'Cannot determine punch eligibility: unexpected punch history row.'
+        }
+        $event = Get-AttendanceCellText $cells[$columns['打刻区分']].Groups[1].Value
+        $clock = $cells[$columns['時刻']].Groups[1].Value
+        $time = Get-AttendanceCellText $clock
+        $status = Get-AttendanceCellText $cells[$columns['修正・削除・取下げ']].Groups[1].Value
+        if ($time -notmatch '^(?:[0-3][0-9]|4[0-7]):[0-5][0-9]$') {
+            throw 'Cannot determine punch eligibility: invalid punch time.'
+        }
+        if (!$event -and $clock -match '^\s*<s>\d\d:\d\d</s>\s*(?:<br\s*/?>)?\s*$' -and $status -eq '-') {
+            return
+        }
+        if ($event -notin '出勤', '退勤', '休憩開始', '休憩終了' -or $clock -match '<s\b' -or
+            ($status -replace '\s', '') -notmatch '^(?:承認済み|-)(?:通信中)?(?:修正)?(?:削除)?$') {
+            throw 'Cannot determine punch eligibility: unknown or pending punch.'
+        }
+        if ($event -in '出勤', '退勤') {
+            [PSCustomObject]@{ Event = $event; Time = $time }
+        }
+    }
+}
+
+function Test-WorkPunch {
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('work_start', 'work_end')]
+        [string] $TimeRecordEvent,
+        [Parameter(Mandatory)]
+        [datetime] $Now,
+        [switch] $AllowReauthentication,
+        [switch] $Quiet
+    )
+
+    $uri = 'https://ssl.jobcan.jp/employee/adit/modify/?year={0}&month={1}&day={2}' -f $Now.Year, $Now.Month, $Now.Day
+    $content = Get-AttendancePage -Uri $uri -AllowReauthentication:$AllowReauthentication -Quiet:$Quiet
+    $history = @(Get-WorkPunchHistory -Content $content -Date $Now | Sort-Object Time)
+    $working = $false
+    $lastTime = $null
+    $history | ForEach-Object {
+        $clockIn = $_.Event -eq '出勤'
+        if ($_.Time -eq $lastTime -or $clockIn -eq $working) {
+            throw 'Cannot determine punch eligibility: inconsistent work punches.'
+        }
+        $working = $clockIn
+        $lastTime = $_.Time
+    }
+    Write-JobCanMessage "Succeed to get content. $(Get-DateForDisplay)" -Quiet:$Quiet
+    if ($lastTime -gt $Now.ToString('HH:mm', [cultureinfo]::InvariantCulture)) {
+        return $false
+    }
+    if ($TimeRecordEvent -eq 'work_start') {
+        return -not $working
+    }
+    return $working
+}
+
 function Test-CanRecord {
     [CmdletBinding()]
     param (
@@ -488,7 +593,11 @@ function Test-CanRecord {
         [switch] $Quiet
     )
     process {
-        $Today = (Get-Date).Date
+        $now = Get-Date
+        if ($TimeRecordEvent -in 'work_start', 'work_end') {
+            return Test-WorkPunch -TimeRecordEvent $TimeRecordEvent -Now $now -AllowReauthentication:$AllowReauthentication -Quiet:$Quiet
+        }
+        $Today = $now.Date
         $Records = Get-AttendanceRecord -Date $Today -AllowReauthentication:$AllowReauthentication -Quiet:$Quiet
         if (-not $Records -or -not $Records.ContainsKey($Today)) {
             throw 'Cannot determine punch eligibility: no attendance record for today.'
@@ -497,9 +606,6 @@ function Test-CanRecord {
         $Record = $Records[$Today]
         if ($Record.End -and -not $Record.Start) {
             throw 'Cannot determine punch eligibility: clock-out without a clock-in.'
-        }
-        if ($TimeRecordEvent -eq 'work_start') {
-            return -not $Record.Start
         }
         return $Record.Start -and -not $Record.End
     }
@@ -684,11 +790,13 @@ function New-AttendanceEditRequestBody {
     }
 }
 
-function Get-AttendanceEditForm {
+function Get-AttendanceEditField {
     [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)]
-        [string] $Content
+        [string] $Content,
+        [Parameter(Mandatory)]
+        [string[]] $Names
     )
 
     $html = $Content -replace '(?is)<!--.*?-->|<(script|style)\b[^>]*>.*?</\1\s*>', ''
@@ -714,7 +822,7 @@ function Get-AttendanceEditForm {
     }
     $inputs = [regex]::Matches($tail.Substring(0, $boundary.Index), '(?is)<input\b[^>]*>')
     $fields = @{}
-    'token', 'client_id', 'employee_id' | ForEach-Object {
+    $Names | ForEach-Object {
         $name = $_
         $items = @($inputs | Where-Object { (Get-LoginAttribute $_.Value 'name') -ceq $name })
         if ($items.Count -ne 1) {
@@ -726,6 +834,17 @@ function Get-AttendanceEditForm {
         }
         $fields[$name] = $value
     }
+    return $fields
+}
+
+function Get-AttendanceEditForm {
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Content
+    )
+
+    $fields = Get-AttendanceEditField -Content $Content -Names token, client_id, employee_id
     return @{
         Token = $fields.token
         ClientId = $fields.client_id
