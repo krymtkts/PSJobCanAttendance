@@ -27,28 +27,34 @@ BeforeAll {
                 Posts = 0
                 Failure = ''
                 Output = ''
+                Diagnostics = @()
+                Messages = @()
+                Records = @()
             }
             $script:OtpProvider = { $trace.Otp++; '012345' }
             function Get-Date { [datetime]::new(2026, 1, 2, 12, 0, 0) }
-            function Invoke-WebRequest($Method, $Uri, $Body, $WebSession) {
+            function Invoke-WebRequest {
+                [CmdletBinding()]
+                param([string] $Method, [uri] $Uri, [hashtable] $Body, [Microsoft.PowerShell.Commands.WebRequestSession] $WebSession)
+                Write-Verbose 'private-transport-data'
                 $url = [uri]$Uri
                 if ($url.Host -eq 'id.jobcan.jp' -and $Method -eq 'Get') {
                     $trace.Sessions.Add($WebSession)
                     if ($trace.Sessions.Count -gt 2) {
                         throw 'Too many sign-ins'
                     }
-                    return @{ Content = '<form id="new_user"><input name="user[password]"><input name="authenticity_token" value="first"></form>' }
+                    return @{ StatusCode = 200; Content = '<form id="new_user"><input name="user[password]"><input name="authenticity_token" value="first"></form>' }
                 }
                 if (![object]::ReferenceEquals($trace.Sessions[-1], $WebSession)) { throw 'Wrong session' }
                 if ($url.Host -eq 'id.jobcan.jp') {
                     if ($Body.ContainsKey('user[password]')) {
                         $trace.Passwords++
                         if ($Scenario -eq 'noOtp' -and $trace.Passwords -eq 2) {
-                            return @{ Content = 'アカウント情報' }
+                            return @{ StatusCode = 200; Content = 'アカウント情報' }
                         }
-                        return @{ Content = '<form id="edit_user"><input name="authenticity_token" value="second"><input id="user_otp_attempt"></form>' }
+                        return @{ StatusCode = 200; Content = '<form id="edit_user"><input name="authenticity_token" value="second"><input id="user_otp_attempt"></form>' }
                     }
-                    return @{ Content = 'アカウント情報' }
+                    return @{ StatusCode = 200; Content = 'アカウント情報' }
                 }
                 $response = @{ BaseResponse = [pscustomobject]@{ RequestMessage = @{ RequestUri = $url } }; StatusCode = 200 }
                 if ($Method -eq 'Post') {
@@ -123,13 +129,9 @@ BeforeAll {
                 $ErrorActionPreference = 'Stop'
                 & {
                     if ($Scenario -eq 'verbose') {
-                        $trace.EmptyMessages = @(& {
-                            Get-JobCanAttendance -Verbose
-                            Send-JobCanBeginningWork -AditGroupId 1 -Verbose
-                            Edit-JobCanAttendance -RecordTime (Get-Date) -TimeRecordEvent work_end -AditGroupId 1 -Verbose
-                        } 4>&1 6>$null | Where-Object {
-                            $_ -is [System.Management.Automation.VerboseRecord] -and [string]::IsNullOrWhiteSpace($_.Message)
-                        }).Count
+                        Get-JobCanAttendance -Verbose
+                        Send-JobCanBeginningWork -AditGroupId 1 -Verbose
+                        Edit-JobCanAttendance -RecordTime (Get-Date) -TimeRecordEvent work_end -AditGroupId 1 -Notice 'private-note' -Verbose
                     }
                     elseif ($Scenario -eq 'pipeline') {
                         @((Get-Date), (Get-Date)) | Get-JobCanAttendance
@@ -162,7 +164,18 @@ BeforeAll {
                             }
                         }
                     }
-                } 6>&1 | ForEach-Object { $trace.Output += $_.ToString() }
+                } 4>&1 6>&1 | ForEach-Object {
+                    if ($_ -is [System.Management.Automation.VerboseRecord]) {
+                        $trace.Diagnostics += $_.Message
+                    }
+                    elseif ($_ -is [System.Management.Automation.InformationRecord]) {
+                        $trace.Messages += $_.ToString()
+                    }
+                    else {
+                        $trace.Records += $_
+                    }
+                    $trace.Output += $_.ToString()
+                }
             }
             catch { $trace.Failure = $_.Exception.Message }
             finally {
@@ -184,7 +197,36 @@ Describe 'Attendance sessions' {
         $trace.Sessions.Count | Should -Be 1
         $trace.Lists | Should -Be 2
         $trace.Posts | Should -Be 2
-        $trace.EmptyMessages | Should -Be 0
+        $trace.Messages[0] | Should -BeExactly 'try to get attendances.'
+        $trace.Messages[-1] | Should -BeExactly 'editing completed!! 👍'
+        $trace.Output | Should -Not -Match 'private-note|private-transport-data|token-1|CookieContainer|first@example|012345|employee_id|client_id'
+        $trace.Diagnostics | Should -Be @(
+            'Sign-in GET HTTP 200'
+            'Sign-in POST HTTP 200'
+            'Sign-in POST HTTP 200'
+            'Attendance sign-in GET HTTP 200'
+            'Attendance GET HTTP 200'
+            'Attendance GET HTTP 200'
+            'Attendance GET HTTP 200'
+            'Attendance POST HTTP 200'
+            'Attendance GET HTTP 200'
+            'Attendance POST HTTP 200'
+        )
+    }
+
+    It 'keeps the OTP provider code out of diagnostics and respects WhatIf' {
+        & $module {
+            $original = $script:OtpProvider
+            try {
+                $messages = Set-JobCanOtpProvider { 'private-provider' } -Verbose 4>&1
+                ($messages | Out-String) | Should -Not -Match 'private-provider'
+                Set-JobCanOtpProvider { 'other-provider' } -WhatIf
+                $script:OtpProvider.Invoke()[0] | Should -BeExactly 'private-provider'
+            }
+            finally {
+                $script:OtpProvider = $original
+            }
+        }
     }
 
     It 'reuses the authenticated session across independent commands' {
