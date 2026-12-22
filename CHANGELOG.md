@@ -16,7 +16,8 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 - Reuse the signed-in session across commands in the same module instance.
 - Check daily punch history before clocking in or out. Clock in again after a recorded clock-out.
 - Stop work punches if the history is unclear or contains a future clock-in or clock-out.
-- Stop break punches when today's attendance record is missing or unreadable.
+- Check daily punch history before starting or ending a break.
+- Skip break punches during scheduled breaks. Stop if the punch history is unclear.
 - Stop batch edits at the first unconfirmed result.
 
 ### Fixed
