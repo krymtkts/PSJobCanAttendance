@@ -106,13 +106,24 @@ BeforeAll {
                     '/employee/attendance' {
                         $trace.Lists++
                         $response.Content = '<table><tr><th>日付</th><th>出勤時刻</th><th>退勤時刻</th><th>勤怠状況</th></tr><tr><td><a href="?year=2026&month=1&day=2">01/02</a></td><td></td><td></td><td></td></tr></table>'
-                        if (($Scenario -eq 'blocked' -and $trace.Sessions.Count -eq 2) -or
-                            ($Scenario -eq 'denied' -and $trace.Lists -eq 1) -or
-                            ($Scenario -eq 'commands' -and $trace.Posts -gt 0)) {
+                        if ($Scenario -eq 'commands' -and $trace.Posts -gt 0) {
                             $response.Content = $response.Content.Replace('</a></td><td>', '</a></td><td>08:00')
                         }
                     }
-                    { $_ -in '/employee', '/employee/adit/modify/' } {
+                    { $url.AbsolutePath -eq '/employee/adit/modify/' -and $url.Query } {
+                        $trace.Lists++
+                        $response.Content = '<form method="POST" action="/employee/adit/insert" id="modifyForm">' +
+                            '<input name="year" value="2026"><input name="month" value="1"><input name="day" value="2"></form>'
+                        if ($Scenario -eq 'blocked' -or ($Scenario -eq 'denied' -and $trace.Lists -eq 1) -or
+                            ($Scenario -eq 'commands' -and $trace.Posts -gt 0)) {
+                            $response.Content += '<div id="logs-table"><table><thead><tr><th>打刻区分</th><th>時刻</th><th>修正・削除・取下げ</th></tr></thead>' +
+                                '<tbody><tr><td>出勤</td><td>08:00</td><td>-</td></tr></tbody></table></div>'
+                        }
+                        else {
+                            $response.Content += '<div id="logs-table"><div class="jbc-text-muted">打刻一覧</div></div>'
+                        }
+                    }
+                    { !$url.Query -and $_ -in '/employee', '/employee/adit/modify/' } {
                         $response.Content = @(
                             '<input name="token" type="hidden" value="token-{0}">' -f $trace.Sessions.Count
                             '<input name="client_id" type="hidden" value="1">'
