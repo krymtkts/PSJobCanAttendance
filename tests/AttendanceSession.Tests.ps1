@@ -6,10 +6,10 @@ BeforeAll {
     $module = Import-Module $ModuleManifestPath -Force -PassThru -ErrorAction Stop
 
     function Invoke-SessionScenario {
-        param([string] $Scenario)
+        param([string] $Scenario, [hashtable] $Options = @{})
 
         & $module {
-            param($Scenario, $Path)
+            param($Scenario, $Path, $Options)
             $originalPath = $script:JCCredentialPath
             $script:JCCredentialPath = Join-Path $Path 'credential'
             $script:MySession = $null
@@ -27,28 +27,34 @@ BeforeAll {
                 Posts = 0
                 Failure = ''
                 Output = ''
+                Diagnostics = @()
+                Messages = @()
+                Records = @()
             }
             $script:OtpProvider = { $trace.Otp++; '012345' }
             function Get-Date { [datetime]::new(2026, 1, 2, 12, 0, 0) }
-            function Invoke-WebRequest($Method, $Uri, $Body, $WebSession) {
+            function Invoke-WebRequest {
+                [CmdletBinding()]
+                param([string] $Method, [uri] $Uri, [hashtable] $Body, [Microsoft.PowerShell.Commands.WebRequestSession] $WebSession)
+                Write-Verbose 'private-transport-data'
                 $url = [uri]$Uri
                 if ($url.Host -eq 'id.jobcan.jp' -and $Method -eq 'Get') {
                     $trace.Sessions.Add($WebSession)
                     if ($trace.Sessions.Count -gt 2) {
                         throw 'Too many sign-ins'
                     }
-                    return @{ Content = '<form id="new_user"><input name="user[password]"><input name="authenticity_token" value="first"></form>' }
+                    return @{ StatusCode = 200; Content = '<form id="new_user"><input name="user[password]"><input name="authenticity_token" value="first"></form>' }
                 }
                 if (![object]::ReferenceEquals($trace.Sessions[-1], $WebSession)) { throw 'Wrong session' }
                 if ($url.Host -eq 'id.jobcan.jp') {
                     if ($Body.ContainsKey('user[password]')) {
                         $trace.Passwords++
                         if ($Scenario -eq 'noOtp' -and $trace.Passwords -eq 2) {
-                            return @{ Content = 'アカウント情報' }
+                            return @{ StatusCode = 200; Content = 'アカウント情報' }
                         }
-                        return @{ Content = '<form id="edit_user"><input name="authenticity_token" value="second"><input id="user_otp_attempt"></form>' }
+                        return @{ StatusCode = 200; Content = '<form id="edit_user"><input name="authenticity_token" value="second"><input id="user_otp_attempt"></form>' }
                     }
-                    return @{ Content = 'アカウント情報' }
+                    return @{ StatusCode = 200; Content = 'アカウント情報' }
                 }
                 $response = @{ BaseResponse = [pscustomobject]@{ RequestMessage = @{ RequestUri = $url } }; StatusCode = 200 }
                 if ($Method -eq 'Post') {
@@ -100,7 +106,9 @@ BeforeAll {
                     '/employee/attendance' {
                         $trace.Lists++
                         $response.Content = '<table><tr><th>日付</th><th>出勤時刻</th><th>退勤時刻</th><th>勤怠状況</th></tr><tr><td><a href="?year=2026&month=1&day=2">01/02</a></td><td></td><td></td><td></td></tr></table>'
-                        if ($Scenario -eq 'blocked' -and $trace.Sessions.Count -eq 2) {
+                        if (($Scenario -eq 'blocked' -and $trace.Sessions.Count -eq 2) -or
+                            ($Scenario -eq 'denied' -and $trace.Lists -eq 1) -or
+                            ($Scenario -eq 'commands' -and $trace.Posts -gt 0)) {
                             $response.Content = $response.Content.Replace('</a></td><td>', '</a></td><td>08:00')
                         }
                     }
@@ -122,47 +130,72 @@ BeforeAll {
             try {
                 $ErrorActionPreference = 'Stop'
                 & {
-                    if ($Scenario -eq 'verbose') {
-                        $trace.EmptyMessages = @(& {
-                            Get-JobCanAttendance -Verbose
-                            Send-JobCanBeginningWork -AditGroupId 1 -Verbose
-                            Edit-JobCanAttendance -RecordTime (Get-Date) -TimeRecordEvent work_end -AditGroupId 1 -Verbose
-                        } 4>&1 6>$null | Where-Object {
-                            $_ -is [System.Management.Automation.VerboseRecord] -and [string]::IsNullOrWhiteSpace($_.Message)
-                        }).Count
+                    if ($Scenario -eq 'commands') {
+                        Get-JobCanAttendance @Options
+                        Send-JobCanBeginningWork -AditGroupId 1 @Options
+                        Send-JobCanBeginningRest -AditGroupId 1 @Options
+                        Send-JobCanFinishingRest -AditGroupId 1 @Options
+                        Send-JobCanFinishingWork -AditGroupId 1 @Options
+                        (Get-Date) | Edit-JobCanAttendance -TimeRecordEvent work_end -AditGroupId 1 @Options
+                    }
+                    elseif ($Scenario -eq 'denied') {
+                        Send-JobCanBeginningWork -AditGroupId 1 @Options
+                        Send-JobCanBeginningRest -AditGroupId 1 @Options
+                        Send-JobCanFinishingRest -AditGroupId 1 @Options
+                        Send-JobCanFinishingWork -AditGroupId 1 @Options
+                    }
+                    elseif ($Scenario -eq 'defaults') {
+                        Get-JobCanAttendance -Quiet
+                        Get-JobCanAttendance
+                    }
+                    elseif ($Scenario -eq 'verbose') {
+                        Get-JobCanAttendance -Verbose
+                        Send-JobCanBeginningWork -AditGroupId 1 -Verbose
+                        Edit-JobCanAttendance -RecordTime (Get-Date) -TimeRecordEvent work_end -AditGroupId 1 -Notice 'private-note' -Verbose
                     }
                     elseif ($Scenario -eq 'pipeline') {
-                        @((Get-Date), (Get-Date)) | Get-JobCanAttendance
+                        @((Get-Date), (Get-Date)) | Get-JobCanAttendance @Options
                     }
                     else {
-                        Get-JobCanAttendance
+                        Get-JobCanAttendance @Options
                         if ($Scenario -eq 'clear') { Clear-JobCanAuthentication }
                         elseif ($Scenario -eq 'replace') {
                             Set-JobCanAuthentication -Credential ([pscredential]::new('second', $script:JCCredential.Password))
                         }
                         elseif ($Scenario -in 'punch', 'blocked', 'lateForm', 'postLogin') {
-                            Send-JobCanBeginningWork -AditGroupId 1
+                            Send-JobCanBeginningWork -AditGroupId 1 @Options
                         }
                         elseif ($Scenario -in 'edit', 'lateEdit') {
                             $dates = @((Get-Date), (Get-Date).AddDays(1))
                             if ($Scenario -eq 'lateEdit') {
-                                $dates | Edit-JobCanAttendance -TimeRecordEvent work_start -AditGroupId 1
+                                $dates | Edit-JobCanAttendance -TimeRecordEvent work_start -AditGroupId 1 @Options
                             }
                             else {
-                                Edit-JobCanAttendance -RecordTime $dates -TimeRecordEvent work_start -AditGroupId 1
+                                Edit-JobCanAttendance -RecordTime $dates -TimeRecordEvent work_start -AditGroupId 1 @Options
                             }
                         }
                         elseif ($Scenario -eq 'lateList') {
-                            @((Get-Date), (Get-Date)) | Get-JobCanAttendance
+                            @((Get-Date), (Get-Date)) | Get-JobCanAttendance @Options
                         }
                         else {
-                            Get-JobCanAttendance
+                            Get-JobCanAttendance @Options
                             if ($Scenario -eq 'expired') {
-                                Get-JobCanAttendance
+                                Get-JobCanAttendance @Options
                             }
                         }
                     }
-                } 6>&1 | ForEach-Object { $trace.Output += $_.ToString() }
+                } 4>&1 6>&1 | ForEach-Object {
+                    if ($_ -is [System.Management.Automation.VerboseRecord]) {
+                        $trace.Diagnostics += $_.Message
+                    }
+                    elseif ($_ -is [System.Management.Automation.InformationRecord]) {
+                        $trace.Messages += $_.ToString()
+                    }
+                    else {
+                        $trace.Records += $_
+                    }
+                    $trace.Output += $_.ToString()
+                }
             }
             catch { $trace.Failure = $_.Exception.Message }
             finally {
@@ -173,7 +206,7 @@ BeforeAll {
                 $script:JCCredentialPath = $originalPath
             }
             return $trace
-        } $Scenario $TestDrive
+        } $Scenario $TestDrive $Options
     }
 }
 
@@ -184,7 +217,36 @@ Describe 'Attendance sessions' {
         $trace.Sessions.Count | Should -Be 1
         $trace.Lists | Should -Be 2
         $trace.Posts | Should -Be 2
-        $trace.EmptyMessages | Should -Be 0
+        $trace.Messages[0] | Should -BeExactly 'try to get attendances.'
+        $trace.Messages[-1] | Should -BeExactly 'editing completed!! 👍'
+        $trace.Output | Should -Not -Match 'private-note|private-transport-data|token-1|CookieContainer|first@example|012345|employee_id|client_id'
+        $trace.Diagnostics | Should -Be @(
+            'Sign-in GET HTTP 200'
+            'Sign-in POST HTTP 200'
+            'Sign-in POST HTTP 200'
+            'Attendance sign-in GET HTTP 200'
+            'Attendance GET HTTP 200'
+            'Attendance GET HTTP 200'
+            'Attendance GET HTTP 200'
+            'Attendance POST HTTP 200'
+            'Attendance GET HTTP 200'
+            'Attendance POST HTTP 200'
+        )
+    }
+
+    It 'keeps the OTP provider code out of diagnostics and respects WhatIf' {
+        & $module {
+            $original = $script:OtpProvider
+            try {
+                $messages = Set-JobCanOtpProvider { 'private-provider' } -Verbose 4>&1
+                ($messages | Out-String) | Should -Not -Match 'private-provider'
+                Set-JobCanOtpProvider { 'other-provider' } -WhatIf
+                $script:OtpProvider.Invoke()[0] | Should -BeExactly 'private-provider'
+            }
+            finally {
+                $script:OtpProvider = $original
+            }
+        }
     }
 
     It 'reuses the authenticated session across independent commands' {
@@ -267,5 +329,82 @@ Describe 'Expired attendance sessions' {
         if ($Scenario -notin 'offline', 'other', 'missingUri', 'postLogin') {
             $trace.Cached | Should -BeNullOrEmpty
         }
+    }
+}
+
+Describe 'Attendance quiet mode' {
+    It 'keeps data and diagnostics independent of host messages with <Mode>' -ForEach @(
+        @{ Mode = 'defaults'; Options = @{} }
+        @{ Mode = 'explicit false'; Options = @{ Quiet = $false } }
+        @{ Mode = 'quiet'; Options = @{ Quiet = $true } }
+        @{ Mode = 'verbose'; Options = @{ Verbose = $true } }
+        @{ Mode = 'both'; Options = @{ Quiet = $true; Verbose = $true } }
+    ) {
+        $trace = Invoke-SessionScenario commands $Options
+        $trace.Failure | Should -BeNullOrEmpty
+        $trace.Records.Count | Should -Be 1
+        $trace.Records[0].Date | Should -Be '2026-01-02'
+        $trace.Posts | Should -Be 5
+        $trace.Otp | Should -Be 1
+        if ($Options.Quiet) {
+            $trace.Messages.Count | Should -Be 0
+        }
+        else {
+            $trace.Messages.Count | Should -Be 23
+            $trace.Messages[0] | Should -BeExactly 'try to get attendances.'
+            $trace.Messages[1] | Should -BeExactly 'Trying to connect JobCan Attendance...'
+            $trace.Messages[2] | Should -BeLike 'Login succeed.*'
+            $trace.Messages[3] | Should -BeLike 'Succeed to get content.*'
+            $trace.Messages[7, 11, 15, 19] | Should -Be @('began work!! 😪', 'began rest!! 😪', 'finished rest!! 😭', 'finished work!! 🍻')
+            $trace.Messages[-1] | Should -BeExactly 'editing completed!! 👍'
+        }
+        if ($Options.Verbose) {
+            @($trace.Diagnostics -eq 'Attendance POST HTTP 200').Count | Should -Be 5
+            $trace.Output | Should -Not -Match 'private-transport-data|token-1|CookieContainer'
+        }
+        else {
+            $trace.Diagnostics.Count | Should -Be 0
+        }
+    }
+
+    It 'preserves <Scenario> while suppressing messages' -ForEach @(
+        @{ Scenario = 'expired'; Posts = 0; Records = 3 }
+        @{ Scenario = 'blocked'; Posts = 0; Records = 1 }
+        @{ Scenario = 'edit'; Posts = 2; Records = 1 }
+        @{ Scenario = 'offline'; Posts = 0; Records = 1; ErrorPattern = 'Failed to get time record' }
+        @{ Scenario = 'lateEdit'; Posts = 1; Records = 1; ErrorPattern = 'session expired' }
+        @{ Scenario = 'postLogin'; Posts = 1; Records = 1; ErrorPattern = 'Could not confirm work_start' }
+    ) {
+        $trace = Invoke-SessionScenario $Scenario @{ Quiet = $true }
+        if ($ErrorPattern) {
+            $trace.Failure | Should -Match $ErrorPattern
+        }
+        else {
+            $trace.Failure | Should -BeNullOrEmpty
+            $trace.Otp | Should -Be 2
+        }
+        $trace.Messages.Count | Should -Be 0
+        $trace.Records.Count | Should -Be $Records
+        $trace.Posts | Should -Be $Posts
+    }
+
+    It 'only hides rejected punches in quiet mode' {
+        $normal = Invoke-SessionScenario denied
+        $quiet = Invoke-SessionScenario denied @{ Quiet = $true }
+        $normal.Failure | Should -BeNullOrEmpty
+        $quiet.Failure | Should -BeNullOrEmpty
+        $normal.Posts | Should -Be 0
+        $quiet.Posts | Should -Be 0
+        $quiet.Lists | Should -Be 4
+        @($normal.Messages -like 'Cannot record.*').Count | Should -Be 4
+        $quiet.Messages.Count | Should -Be 0
+    }
+
+    It 'restores default output on the next call' {
+        $trace = Invoke-SessionScenario defaults
+        $trace.Failure | Should -BeNullOrEmpty
+        $trace.Records.Count | Should -Be 2
+        $trace.Messages.Count | Should -Be 2
+        $trace.Messages[0] | Should -BeExactly 'try to get attendances.'
     }
 }

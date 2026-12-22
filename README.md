@@ -92,6 +92,26 @@ $ThisMonth | Get-DaysInMonth -ExcludeDates $Holidays | ForEach-Object {
 勤務が日付をまたいだ後の打刻を前日の勤務に付けるには、`-AfterMidnight` を指定します。
 一括編集では、`New-JobCanAttendanceRecord -AfterMidnight` で打刻ごとに指定できます。
 
+### メッセージの表示
+
+出勤簿の取得、出退勤や休憩の打刻、打刻修正で `-Quiet` を指定すると、進捗、成功、打刻できない場合のメッセージを非表示にします。
+出勤簿のデータ、エラー、ワンタイムパスワードの入力要求は残ります。
+打刻できなかった場合もメッセージが出ないため、無出力だけで成功を判断しないでください。
+
+```powershell
+# 通常のメッセージと出勤簿を表示する
+Get-JobCanAttendance
+
+# 出勤簿だけを取得する
+Get-JobCanAttendance -Quiet
+
+# 通常のメッセージを抑え、通信の診断情報と出勤簿を表示する
+Get-JobCanAttendance -Quiet -Verbose
+```
+
+上の一括修正例でも、`-Verbose` を指定すると処理の種類、HTTP メソッド、応答コードを表示します。
+HTTP 200 だけでは打刻や修正が受理されたかどうかは分かりません。
+
 ### 接続情報の初期化
 
 入力した接続情報は `$env:LOCALAPPDATA/krymtkts/PSJobCanAttendance/credential` に保存されます。

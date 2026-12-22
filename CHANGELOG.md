@@ -6,6 +6,7 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Added
 
+- Use `-Quiet` to hide progress, success and skipped punch messages in attendance commands.
 - Use `-AfterMidnight` to assign a punch to the previous workday.
 - The module checks whether the first request with a cached session returns the sign-in page. If so, it signs in again once and retries that request. JobCan may ask for an OTP. The module does not resubmit punches or edits.
 
@@ -18,6 +19,7 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Fixed
 
+- Keep session details, request bodies and OTP provider code out of verbose output.
 - Fix missing records in `Get-JobCanAttendance`, including holidays and shifts in progress.
 - Prevent duplicate clock-ins and allow clock-outs after clocking in.
 - Send the correct punch token even when a group option follows it on the same line. Stop before sending if the token is missing or ambiguous.
