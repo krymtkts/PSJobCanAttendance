@@ -80,7 +80,7 @@ BeforeAll {
                         $response.BaseResponse = @{ ResponseUri = $null }
                     }
                     if (($n -eq 1 -and $Scenario -eq 'fresh') -or
-                        ($n -eq 2 -and $Scenario -in 'expired', 'noOtp', 'punch', 'blocked', 'edit', 'failedRetry', 'legacy') -or
+                        ($n -eq 2 -and $Scenario -in 'expired', 'noOtp', 'punch', 'break', 'blocked', 'edit', 'failedRetry', 'legacy') -or
                         ($n -eq 3 -and $Scenario -in 'lateList', 'lateForm', 'lateEdit') -or
                         ($n -ge 2 -and $Scenario -eq 'repeated')) {
                         $login = [uri]'https://ssl.jobcan.jp/login/pc-employee-global'
@@ -106,18 +106,22 @@ BeforeAll {
                     '/employee/attendance' {
                         $trace.Lists++
                         $response.Content = '<table><tr><th>日付</th><th>出勤時刻</th><th>退勤時刻</th><th>勤怠状況</th></tr><tr><td><a href="?year=2026&month=1&day=2">01/02</a></td><td></td><td></td><td></td></tr></table>'
-                        if ($Scenario -eq 'commands' -and $trace.Posts -gt 0) {
-                            $response.Content = $response.Content.Replace('</a></td><td>', '</a></td><td>08:00')
-                        }
                     }
                     { $url.AbsolutePath -eq '/employee/adit/modify/' -and $url.Query } {
                         $trace.Lists++
                         $response.Content = '<form method="POST" action="/employee/adit/insert" id="modifyForm">' +
                             '<input name="year" value="2026"><input name="month" value="1"><input name="day" value="2"></form>'
-                        if ($Scenario -eq 'blocked' -or ($Scenario -eq 'denied' -and $trace.Lists -eq 1) -or
+                        if ($Scenario -in 'blocked', 'break' -or ($Scenario -eq 'denied' -and $trace.Lists -eq 1) -or
                             ($Scenario -eq 'commands' -and $trace.Posts -gt 0)) {
                             $response.Content += '<div id="logs-table"><table><thead><tr><th>打刻区分</th><th>時刻</th><th>修正・削除・取下げ</th></tr></thead>' +
-                                '<tbody><tr><td>出勤</td><td>08:00</td><td>-</td></tr></tbody></table></div>'
+                                '<tbody><tr><td>出勤</td><td>08:00</td><td>-</td></tr>'
+                            if ($Scenario -eq 'commands' -and $trace.Posts -ge 2) {
+                                $response.Content += '<tr><td>休憩開始</td><td>11:45</td><td>-</td></tr>'
+                            }
+                            if ($Scenario -eq 'commands' -and $trace.Posts -ge 3) {
+                                $response.Content += '<tr><td>休憩終了</td><td>11:55</td><td>-</td></tr>'
+                            }
+                            $response.Content += '</tbody></table></div>'
                         }
                         else {
                             $response.Content += '<div id="logs-table"><div class="jbc-text-muted">打刻一覧</div></div>'
@@ -172,6 +176,9 @@ BeforeAll {
                         if ($Scenario -eq 'clear') { Clear-JobCanAuthentication }
                         elseif ($Scenario -eq 'replace') {
                             Set-JobCanAuthentication -Credential ([pscredential]::new('second', $script:JCCredential.Password))
+                        }
+                        elseif ($Scenario -eq 'break') {
+                            Send-JobCanBeginningRest -AditGroupId 1 @Options
                         }
                         elseif ($Scenario -in 'punch', 'blocked', 'lateForm', 'postLogin') {
                             Send-JobCanBeginningWork -AditGroupId 1 @Options
@@ -298,6 +305,7 @@ Describe 'Expired attendance sessions' {
         @{ Scenario = 'legacy'; Posts = 0 }
         @{ Scenario = 'noOtp'; Posts = 0 }
         @{ Scenario = 'punch'; Posts = 1 }
+        @{ Scenario = 'break'; Posts = 1 }
         @{ Scenario = 'blocked'; Posts = 0 }
         @{ Scenario = 'edit'; Posts = 2 }
     ) {
