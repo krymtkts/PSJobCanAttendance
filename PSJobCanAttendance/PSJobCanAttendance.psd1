@@ -121,7 +121,52 @@
             # IconUri = ''
 
             # ReleaseNotes of this module
-            # ReleaseNotes = ''
+            ReleaseNotes = @'
+## [1.3.0] - 2026-12-23
+
+### Added
+
+- Use `-Quiet` to hide progress, success and skipped punch messages in attendance commands.
+- Use `-AfterMidnight` to assign a punch to the previous workday.
+- The module checks whether the first request with a cached session returns the sign-in page. If so, it signs in again once and retries that request. JobCan may ask for an OTP. The module does not resubmit punches or edits.
+
+### Changed
+
+- Attendance edits use the punch date by default.
+- Reuse the signed-in session across commands in the same module instance.
+- Check daily punch history before clocking in or out. Clock in again after a recorded clock-out.
+- Stop work punches if the history is unclear or contains a future clock-in or clock-out.
+- Check daily punch history before starting or ending a break.
+- Skip break punches during scheduled breaks. Stop if the punch history is unclear.
+- Stop batch edits at the first unconfirmed result.
+
+### Fixed
+
+- Keep session details, request bodies and OTP provider code out of verbose output.
+- Fix missing records in `Get-JobCanAttendance`, including holidays and shifts in progress.
+- Prevent duplicate clock-outs even when the attendance sheet still shows a shift in progress.
+- Send the correct punch token even when a group option follows it on the same line. Stop before sending if the token is missing or ambiguous.
+- Send the correct form token when JobCan requests a one-time password.
+- Allow sign-in to continue when JobCan skips the one-time password prompt.
+- Read the token and IDs from the attendance edit form. Stop before submitting if the form or its fields are missing or ambiguous.
+- Wait for JobCan to confirm a punch or edit before reporting success.
+
+## [1.2.0] - 2025-03-02
+
+### Changed
+
+- Use 30-hour notation for clock-outs and breaks before 06:00.
+- Accept `Hour` and `Minute` from pipeline input in `New-JobCanAttendanceRecord`.
+
+## [1.1.0] - 2024-12-21
+
+### Added
+
+- Support Windows PowerShell 5.1.
+- Add commands to list dates in a month and create attendance records for batch edits.
+
+Full CHANGELOG: https://github.com/krymtkts/PSJobCanAttendance/blob/main/CHANGELOG.md
+'@
 
             # Prerelease string of this module
             # Prerelease = ''
