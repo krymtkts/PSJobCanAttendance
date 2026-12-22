@@ -112,6 +112,8 @@ Describe 'Daily work punch history' {
         @{ Case = 'wrong month'; Html = $form.Replace('12','11') + $empty }
         @{ Case = 'duplicate date field'; Html = $form.Replace('</form>', '<input name="day" value="31"></form>') + $empty }
         @{ Case = 'incomplete row'; Html = $form + ($table -f ($start + '<tr><td>退勤</td>')) }
+        @{ Case = 'partially struck time'; Html = $form + ($table -f $deleted.Replace('<s>10:00</s>', '<s>10</s>:00')) }
+        @{ Case = 'partially struck active punch'; Html = $form + ($table -f $start.Replace('08:00','08:<s>00</s>')) }
         @{ Case = 'struck time with event'; Html = $form + ($table -f $start.Replace('08:00','<s>08:00</s>')) }
         @{ Case = 'wrong day'; Html = $form.Replace('31','30') + $empty }
         @{ Case = 'missing date'; Html = $empty }
