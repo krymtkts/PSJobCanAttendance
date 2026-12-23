@@ -126,68 +126,133 @@ function Invoke-JobCanLoginRequest {
     return $response.Content -replace '(?is)<!--.*?-->|<(script|style)\b[^>]*>.*?</\1>', ''
 }
 
-function Get-LoginAttribute {
-    param([string] $Tag, [string] $Name)
+function Get-HtmlForm {
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Content,
 
-    [regex]::Matches($Tag, '(?s)\s+([\w:-]+)\s*=\s*(["''])(.*?)\2') |
-        Where-Object { $_.Groups[1].Value -eq $Name } |
-        Select-Object -First 1 |
-        ForEach-Object { [Net.WebUtility]::HtmlDecode($_.Groups[3].Value) }
+        [string] $Id,
+        [switch] $CaseSensitive
+    )
+
+    # Without an ID the caller needs all inputs on the page, regardless of form.
+    $form = $null
+    if (!$Id) {
+        $form = @{ Inputs = [Collections.Generic.List[string]]::new() }
+    }
+    foreach ($token in $script:HtmlFormTag.Matches($Content)) {
+        $tag = $token.Groups['tag'].Value
+        if ($tag -eq 'input' -and $form -and !$token.Groups['end'].Length) {
+            $form.Inputs.Add($token.Value)
+        }
+        if (!$Id -or $tag -ne 'form') {
+            continue
+        }
+        if ($token.Groups['end'].Length) {
+            if ($form) {
+                $form
+                $form = $null
+            }
+            continue
+        }
+        if ($form) {
+            throw "Unclosed HTML form: $Id."
+        }
+        $actual = Get-HtmlAttribute $token.Value id
+        if ($actual -ceq $Id -or (!$CaseSensitive -and $actual -eq $Id)) {
+            $form = @{ Tag = $token.Value; Inputs = [Collections.Generic.List[string]]::new() }
+        }
+    }
+    if (!$Id) {
+        return $form
+    }
+    if ($form) {
+        throw "Unclosed HTML form: $Id."
+    }
+}
+
+function Get-HtmlFieldValue {
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [string[]] $Inputs,
+
+        [Parameter(Mandatory)]
+        [string[]] $Names,
+
+        [Parameter(Mandatory)]
+        [string] $Description,
+
+        [switch] $CaseSensitive
+    )
+
+    $fields = @{}
+    foreach ($tag in $Inputs) {
+        $name = Get-HtmlAttribute $tag name
+        if ($name -cnotin $Names -and ($CaseSensitive -or $name -notin $Names)) {
+            continue
+        }
+        if ($fields.ContainsKey($name)) {
+            throw "Ambiguous $Description."
+        }
+        $fields[$name] = Get-HtmlAttribute $tag value
+    }
+    $Names | ForEach-Object {
+        if ([string]::IsNullOrWhiteSpace($fields[$_])) {
+            throw "Missing or empty $Description."
+        }
+    }
+    return $fields
 }
 
 function Test-JobCanOtpPrompt {
-    param([string] $Content)
+    [OutputType([bool])]
+    param(
+        [AllowEmptyCollection()]
+        [string[]] $Inputs
+    )
 
-    $otpInput = [regex]::Matches($Content, '(?is)<input\b[^>]*>') |
-        Where-Object {
-            (Get-LoginAttribute $_.Value 'id') -eq 'user_otp_attempt' -or
-            (Get-LoginAttribute $_.Value 'name') -eq 'user[otp_attempt]'
-        } |
-        Select-Object -First 1
+    $otpInput = $Inputs | Where-Object {
+        (Get-HtmlAttribute $_ id) -eq 'user_otp_attempt' -or
+        (Get-HtmlAttribute $_ name) -eq 'user[otp_attempt]'
+    } | Select-Object -First 1
     return [bool]$otpInput
 }
 
 function Find-AuthToken {
     [CmdletBinding()]
-    [OutputType([String])]
-    param (
+    [OutputType([string])]
+    param(
         [Parameter(Mandatory)]
-        [String]
-        $Content,
+        [string] $Content,
+
         [Parameter(Mandatory)]
-        [String]
-        $Id
+        [string] $Id
     )
 
-    $forms = @([regex]::Matches($Content, '(?is)(<form\b[^>]*>)(.*?)</form\s*>') | Where-Object {
-            (Get-LoginAttribute $_.Groups[1].Value 'id') -eq $Id
-        })
-    # NOTE: JobCan reuses new_user for a second form without a password field.
+    try {
+        $forms = @(Get-HtmlForm -Content $Content -Id $Id)
+    }
+    catch {
+        throw "Invalid CSRF form: $Id."
+    }
+    # JobCan reuses new_user for another form without a password field.
     if ($Id -eq 'new_user') {
         $forms = @($forms | Where-Object {
-                $inputs = [regex]::Matches($_.Groups[2].Value, '(?is)<input\b[^>]*>')
-                $inputs.Where({ (Get-LoginAttribute $_.Value 'name') -eq 'user[password]' }, 'First').Count -gt 0
+                $_.Inputs.Where({ (Get-HtmlAttribute $_ name) -eq 'user[password]' }, 'First').Count -gt 0
             })
     }
     if ($forms.Count -ne 1) {
         throw "Missing or ambiguous CSRF form: $Id."
     }
-
-    $fields = $forms[0].Groups[2].Value
-    if ($Id -eq 'edit_user' -and !(Test-JobCanOtpPrompt $fields)) {
+    $inputs = $forms[0].Inputs
+    if ($Id -eq 'edit_user' -and !(Test-JobCanOtpPrompt -Inputs $inputs)) {
         throw 'OTP input and CSRF token must belong to the same form.'
     }
-    $tokens = @([regex]::Matches($fields, '(?is)<input\b[^>]*>') | Where-Object {
-            (Get-LoginAttribute $_.Value 'name') -eq 'authenticity_token'
-        })
-    if ($tokens.Count -ne 1) {
-        throw "Missing or ambiguous CSRF token for $Id."
-    }
-    $value = Get-LoginAttribute $tokens[0].Value 'value'
-    if ([string]::IsNullOrWhiteSpace($value)) {
-        throw "Empty CSRF token for $Id."
-    }
-    return $value
+    $fields = Get-HtmlFieldValue -Inputs $inputs -Names authenticity_token -Description 'CSRF token'
+    return $fields.authenticity_token
 }
 
 function Set-JobCanOtpProvider {
@@ -263,7 +328,7 @@ function Connect-JobCanCloudAttendance {
             }
         }
         $LoginPage = Invoke-JobCanLoginRequest $LoginParams
-        if (Test-JobCanOtpPrompt $LoginPage) {
+        if (Test-JobCanOtpPrompt -Inputs (Get-HtmlForm -Content $LoginPage).Inputs) {
             $OtpToken = Find-AuthToken -Content $LoginPage -Id edit_user
             $LoginParams = @{
                 Method = 'Post'
@@ -283,7 +348,7 @@ function Connect-JobCanCloudAttendance {
             $LoginPage = Invoke-JobCanLoginRequest $LoginParams
         }
 
-        if ($LoginPage -notmatch 'アカウント情報' -or (Test-JobCanOtpPrompt $LoginPage)) {
+        if ($LoginPage -notmatch 'アカウント情報' -or (Test-JobCanOtpPrompt -Inputs (Get-HtmlForm -Content $LoginPage).Inputs)) {
             throw "Login failed. $(Get-DateForDisplay)"
         }
 
@@ -505,14 +570,17 @@ class HtmlRegion {
 }
 
 $script:HtmlAttribute = [regex]::new('(?s)([\w:-]+)\s*=\s*(?:"(?<value>[^"]*)"|''(?<value>[^'']*)''|(?<value>[^\s>]+))')
-$script:HtmlTag = & {
+& {
     # Consume quoted attributes as a unit, including adjacent attributes without whitespace.
     $tagTail = '(?=[\s/>])(?:(?>[^<>"'']+)|"[^"]*"|''[^'']*'')*>'
     # Bound individual regex searches on malformed input, not the total page processing time.
-    [regex]::new(
-        '(?is)<!--.*?-->|<(script|style)' + $tagTail + '.*?</\1\s*>|<(?<end>/?)(?<tag>[a-z][\w:-]*)' + $tagTail,
-        [Text.RegularExpressions.RegexOptions]::None, [timespan]::FromSeconds(2)
-    )
+    $limit = [timespan]::FromSeconds(2)
+    $tag = '(?is)<!--.*?-->|<(script|style)' + $tagTail + '.*?</\1\s*>|<(?<end>/?)(?<tag>[a-z][\w:-]*)' + $tagTail
+    $script:HtmlTag = [regex]::new($tag, [Text.RegularExpressions.RegexOptions]::None, $limit)
+
+    # Skip runs of unrelated markup without treating quoted inputs as fields.
+    $other = '(?:</?(?!(?:form|input|style|script)(?=[\s/>]))[a-z][\w:-]*' + $tagTail + '[^<]*)+'
+    $script:HtmlFormTag = [regex]::new('(?is)' + $other + '|' + $tag, [Text.RegularExpressions.RegexOptions]::None, $limit)
 }
 
 function Get-HtmlAttribute {
@@ -1018,16 +1086,9 @@ function Send-TimeRecord {
     process {
         $MyPage = 'https://ssl.jobcan.jp/employee'
         $content = Get-AttendancePage -Uri $MyPage -Quiet:$Quiet
-        $inputs = @([regex]::Matches($content, '(?is)<input\b[^>]*>') | Where-Object {
-                (Get-LoginAttribute $_.Value 'name') -eq 'token'
-            })
-        if ($inputs.Count -ne 1) {
-            throw 'Missing or ambiguous punch token.'
-        }
-        $Token = Get-LoginAttribute $inputs[0].Value 'value'
-        if ([string]::IsNullOrWhiteSpace($Token)) {
-            throw 'Empty punch token.'
-        }
+        $page = Get-HtmlForm -Content $content
+        $fields = Get-HtmlFieldValue -Inputs $page.Inputs -Names token -Description 'punch token'
+        $Token = $fields.token
 
         $TimeRecorder = 'https://ssl.jobcan.jp/employee/index/adit'
 
@@ -1137,42 +1198,22 @@ function Get-AttendanceEditField {
         [string[]] $Names
     )
 
-    $html = $Content -replace '(?is)<!--.*?-->|<(script|style)\b[^>]*>.*?</\1\s*>', ''
-    $forms = @([regex]::Matches($html, '(?is)<form\b[^>]*>') | Where-Object {
-            (Get-LoginAttribute $_.Value 'id') -ceq 'modifyForm'
-        })
+    try {
+        $forms = @(Get-HtmlForm -Content $Content -Id modifyForm -CaseSensitive)
+    }
+    catch {
+        throw 'Invalid attendance edit form.'
+    }
     if ($forms.Count -ne 1) {
         throw 'Missing or ambiguous attendance edit form.'
     }
-
     $form = $forms[0]
-    $action = Get-LoginAttribute $form.Value 'action'
-    if ((Get-LoginAttribute $form.Value 'method') -ne 'POST' -or
+    $action = Get-HtmlAttribute $form.Tag action
+    if ((Get-HtmlAttribute $form.Tag method) -ne 'POST' -or
         !$action -or ($action -split '[?#]', 2)[0] -cnotmatch '/adit/insert/?$') {
         throw 'Unexpected attendance edit form target.'
     }
-
-    # Stop at the next form boundary so a missing closing tag cannot mix fields.
-    $tail = $html.Substring($form.Index + $form.Length)
-    $boundary = [regex]::Match($tail, '(?i)</?form\b[^>]*>')
-    if (!$boundary.Value.StartsWith('</')) {
-        throw 'Unclosed attendance edit form.'
-    }
-    $inputs = [regex]::Matches($tail.Substring(0, $boundary.Index), '(?is)<input\b[^>]*>')
-    $fields = @{}
-    $Names | ForEach-Object {
-        $name = $_
-        $items = @($inputs | Where-Object { (Get-LoginAttribute $_.Value 'name') -ceq $name })
-        if ($items.Count -ne 1) {
-            throw "Missing or ambiguous attendance edit field: $name."
-        }
-        $value = Get-LoginAttribute $items[0].Value 'value'
-        if ([string]::IsNullOrWhiteSpace($value)) {
-            throw "Empty attendance edit field: $name."
-        }
-        $fields[$name] = $value
-    }
-    return $fields
+    Get-HtmlFieldValue -Inputs $form.Inputs -Names $Names -CaseSensitive -Description 'attendance edit field'
 }
 
 function Get-AttendanceEditForm {
