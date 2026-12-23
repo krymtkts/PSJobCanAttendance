@@ -4,6 +4,14 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### Changed
+
+- Use a new HTML parser to read punch history.
+
+### Fixed
+
+- Ignore tag-like text in HTML attributes when reading punch history. Stop before punching if the history contains more than one table or an unrecognized empty state.
+
 ## [1.3.0] - 2026-12-23
 
 ### Added
