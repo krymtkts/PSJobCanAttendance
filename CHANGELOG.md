@@ -6,12 +6,14 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Changed
 
-- Use a shared HTML parser for punch history, sign-in, punches, and attendance edits.
+- Use a shared HTML parser for attendance sheets, punch history, sign-in, punches, and attendance edits.
+- Stop reading attendance sheets if a table is incomplete, even after a valid attendance table.
 
 ### Fixed
 
 - Ignore tag-like text in HTML attributes when reading punch history. Stop before punching if the history contains more than one table or an unrecognized empty state.
 - Ignore commented inputs and handle `>` inside quoted attributes when reading form fields.
+- Ignore markup inside quoted attributes on attendance sheets and read dates only from links.
 
 ## [1.3.0] - 2026-12-23
 
