@@ -146,6 +146,22 @@ Describe 'Daily work punch history' {
         $rests = '<tr><td>12:00</td><td>休憩開始</td><td>承認済み</td></tr><tr><td>13:00</td><td>休憩終了</td><td>承認済み</td></tr>'
     }
 
+    It 'lets the caller choose whether a region must be unique' {
+        & $module {
+            $page = '<div id="panel">first</div><div id="panel">second</div>'
+            (Find-HtmlRegion -Content $page -Tag div -Id panel).Inner | Should -BeExactly 'first'
+            { Find-HtmlRegion -Content $page -Tag div -Id panel -RequireUnique } | Should -Throw '*Ambiguous*'
+        }
+    }
+
+    It 'rejects invalid region arguments before searching the page' {
+        & $module {
+            { Find-HtmlRegion -Content ' ' -Tag div -Id panel } | Should -Throw -ExceptionType ([System.Management.Automation.ParameterBindingException])
+            { Find-HtmlRegion -Content '<div></div>' -Tag '<div>' -Id panel } | Should -Throw -ExceptionType ([System.Management.Automation.ParameterBindingException])
+            { Find-HtmlRegion -Content '<div></div>' -Tag div -Id 'two words' } | Should -Throw -ExceptionType ([System.Management.Automation.ParameterBindingException])
+        }
+    }
+
     It 'uses the requested day and sends only the eligible punch for <Case>' -ForEach @(
         @{ Case = 'no punches'; Html = $form + $empty; Allowed = 'work_start' }
         @{ Case = 'clocked in'; Html = $form + ($table -f $start); Allowed = 'work_end' }
@@ -157,6 +173,28 @@ Describe 'Daily work punch history' {
         @{ Case = 'overnight end'; Html = $form + ($table -f ($start + $end.Replace('10:', '32:'))); Allowed = 'none' }
         @{ Case = 'regular punch layout'; Html = $form + '<div id="logs-table"><div><table><thead><tr><th>打刻区分</th><th>時刻</th><th>打刻方法</th><th>打刻場所</th><th>打刻備考等</th><th>修正・削除・取下げ</th></tr></thead>' +
             '<tbody><tr><td>出勤</td><td>08:00<br/></td><td>PC</td><td></td><td>退勤</td><td><form>-<br/><span>通信中</span><a>修正</a><a>削除</a></form></td></tr></tbody></table></div></div>'; Allowed = 'work_end' }
+        @{ Case = 'nested content and entities'; Html = $form + ($table -f $start.Replace('出勤','<span>出&#x52e4;</span>').Replace('承認済み','<div><input name="x"value="a">承認済み</div>')); Allowed = 'work_end' }
+        @{ Case = 'quoted tag in a cell attribute'; Html = $form + ($table -f $start.Replace('<td>08:', '<td title="1 > 0 </td>">08:')); Allowed = 'work_end' }
+        @{ Case = 'decoy lists'; Html = $form + "<!--$empty--><script>$empty</script><style>$empty</style>" + ($table -f $start); Allowed = 'work_end' }
+        @{ Case = 'attribute pretending to be a list'; Html = $form + '<span title=''<div id="logs-table">''></span>' + ($table -f $start); Allowed = 'work_end' }
+        @{ Case = 'duplicate time heading'; Html = $form + ($table.Replace('打刻区分','時刻') -f $start) }
+        @{ Case = 'split strikethrough'; Html = $form + ($table -f $deleted.Replace('10:00','10</s><s>:00')) }
+        @{ Case = 'missing table end'; Html = $form + ($table.Replace('</table>','') -f $start) }
+        @{ Case = 'nested table'; Html = $form + ($table -f $start.Replace('出勤','<table><tr><td>出勤</td></tr></table>')) }
+        @{ Case = 'unfinished final row'; Html = $form + ($table -f ($start + '<tr><td>10:00</td><td>退勤</td><td>-</td>')) }
+        @{ Case = 'fake empty marker'; Html = $form + $empty.Replace('class=', 'title=') }
+        @{ Case = 'adjacent list attribute'; Html = $form + ($table.Replace('id=', 'class="list"id=') -f $start); Allowed = 'work_end' }
+        @{ Case = 'strike tag inside a quoted attribute'; Html = $form + ($table -f $start.Replace('08:00','<span title="<s>">08:00</span>')); Allowed = 'work_end' }
+        @{ Case = 'comment before table'; Html = $form + ($table.Replace('<table>','<!-- heading --><table>') -f $start); Allowed = 'work_end' }
+        @{ Case = 'two tables inside one list'; Html = $form + ($table.Replace('</table>', '</table><table></table>') -f $start) }
+        @{ Case = 'first ID wins'; Html = $form + ($table.Replace('id="logs-table"', 'id="logs-table" id="other"') -f $start); Allowed = 'work_end' }
+        @{ Case = 'first class wins'; Html = $form + $empty.Replace('jbc-text-muted"', 'jbc-text-muted" class="other"'); Allowed = 'work_start' }
+        @{ Case = 'second class cannot mark an empty list'; Html = $form + $empty.Replace('class=', 'class="other" class=') }
+        @{ Case = 'encoded duplicate list after unrelated markup'; Html = $form + $empty + '<input value="x"><br>' + $empty.Replace('logs-table', 'logs&#45;table') }
+        @{ Case = 'incomplete list wrapper'; Html = $form + ($table.Replace('</div></div>', '</div>') -f $start) }
+        @{ Case = 'missing cell end'; Html = $form + ($table -f $start.Replace('出勤</td>', '出勤')) }
+        @{ Case = 'unclosed presentation tag'; Html = $form + ($table -f $start.Replace('出勤','<span>出勤')); Allowed = 'work_end' }
+        @{ Case = 'duplicate list ID attribute'; Html = $form + ($table.Replace('id=', 'id="other" id=') -f $start) }
         @{ Case = 'wrong year'; Html = $form.Replace('2025','2024') + $empty }
         @{ Case = 'wrong month'; Html = $form.Replace('12','11') + $empty }
         @{ Case = 'duplicate date field'; Html = $form.Replace('</form>', '<input name="day" value="31"></form>') + $empty }
