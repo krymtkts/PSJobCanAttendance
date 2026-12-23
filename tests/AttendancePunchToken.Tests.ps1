@@ -11,6 +11,11 @@ Describe 'Punch form token' {
         @{ Case = 'single input'; Html = '<input name="token" type="hidden" value="dummy">'; Expected = 'dummy' }
         @{ Case = 'later option'; Html = '<input name="token" type="hidden" value="dummy"><select><option value="10">Group</option></select>'; Expected = 'dummy' }
         @{ Case = 'reordered attributes'; Html = "<INPUT value='dummy' `n NAME='token' />"; Expected = 'dummy' }
+        @{ Case = 'commented token only'; Html = '<!--<input name="token" value="wrong">-->'; Expected = $null }
+        @{ Case = 'ignored markup'; Html = '<script>"<input name=token value=wrong>"</script><style>/* <input name="token" value="wrong"> */</style><!--<input name="token" value="wrong">--><input name="token" value="dummy">'; Expected = 'dummy' }
+        @{ Case = 'quoted pseudo input'; Html = '<div title=''<input name="token" value="wrong">''></div><input title="a > b" name="TOKEN"value="a&amp;b">'; Expected = 'a&b' }
+        @{ Case = 'unquoted attributes'; Html = '<input name=token value=dummy>'; Expected = 'dummy' }
+        @{ Case = 'closing input'; Html = '</input name="token" value="wrong">'; Expected = $null }
         @{ Case = 'missing'; Html = '<input name="other" value="10">'; Expected = $null }
         @{ Case = 'missing value'; Html = '<input name="token"><option value="10">'; Expected = $null }
         @{ Case = 'empty'; Html = '<input name="token" value="">'; Expected = $null }

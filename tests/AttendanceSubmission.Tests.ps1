@@ -165,6 +165,13 @@ Describe 'Attendance edit form' {
     }
 
     It 'checks the registration form: <Case>' -ForEach @(
+        @{ Case = 'adjacent attributes and quoted delimiter'; Html = $form.Replace('<input name=', '<input title="a > b"name='); Valid = $true }
+        @{ Case = 'quoted form boundary'; Html = $form.Replace('<input name="token"', '<input title="</form>" name="token"'); Valid = $true }
+        @{ Case = 'wrong field case'; Html = $form.Replace('client_id', 'CLIENT_ID'); Valid = $false }
+        @{ Case = 'wrong form case'; Html = $form.Replace('modifyForm', 'modifyform'); Valid = $false }
+        @{ Case = 'valid then incomplete duplicate'; Html = $form + $form.Replace('</form>', ''); Valid = $false }
+        @{ Case = 'valid then nested duplicate'; Html = $form + $form.Replace('</form>', '') + $other; Valid = $false }
+        @{ Case = 'unclosed at end'; Html = $form.Replace('</form>', ''); Valid = $false }
         @{ Case = 'fields on one line'; Html = $form; Valid = $true }
         @{ Case = 'other forms first'; Html = ($other * 6) + $form; Valid = $true }
         @{ Case = 'comments and scripts'; Html = "<!--$form--><script>$form</script>$form"; Valid = $true }

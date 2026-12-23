@@ -78,6 +78,29 @@ BeforeAll {
 }
 
 Describe 'JobCan sign-in' {
+    It 'reads sign-in and OTP fields after quoted delimiters' {
+        $first = '<form title="a > b" id="NEW_USER"><input name="USER[PASSWORD]"><input name="AUTHENTICITY_TOKEN"value="first&amp;value"></form>'
+        $second = '<form id="EDIT_USER"><input title="a > b" name="USER[OTP_ATTEMPT]"><input title=">" name="authenticity_token" value="second"></form>'
+        $login = Invoke-TestLogin -First $first -Second $second
+        $login.Failure | Should -BeNullOrEmpty
+        $login.Posts[0].authenticity_token | Should -BeExactly 'first&value'
+        $login.Posts[1].authenticity_token | Should -BeExactly 'second'
+        $login.OAuth | Should -Be 1
+    }
+
+    It 'does not prompt for a pseudo OTP input inside an attribute' {
+        $login = Invoke-TestLogin -Second 'アカウント情報<div title=''<input id="user_otp_attempt">''></div>'
+        $login.Failure | Should -BeNullOrEmpty
+        $login.Provider | Should -Be 0
+        $login.OAuth | Should -Be 1
+    }
+
+    It 'never borrows the token of a nested sign-in form' {
+        $login = Invoke-TestLogin -First '<form id="new_user"><input name="user[password]"><form><input name="authenticity_token" value="wrong"></form>'
+        $login.Failure | Should -Match 'CSRF'
+        $login.Posts.Count | Should -Be 0
+    }
+
     It 'selects the password form when another sign-in form shares its ID' {
         $password = '<form id="new_user"><input name="authenticity_token" value="password-token"><input name="user[password]" type="password"></form>'
         $alternate = '<form id="new_user"><input name="authenticity_token" value="other-token"></form>'
@@ -181,6 +204,13 @@ Describe 'JobCan sign-in' {
             $_.Prompt | Should -Be 0
             $_.OAuth | Should -Be 0
         }
+    }
+
+    It 'rejects an account response that still contains a real OTP prompt' {
+        $login = Invoke-TestLogin -Last 'アカウント情報<input id="user_otp_attempt">'
+        $login.Failure | Should -Match 'Login failed'
+        $login.Posts.Count | Should -Be 2
+        $login.OAuth | Should -Be 0
     }
 
     It 'does not request an OTP after password rejection' {

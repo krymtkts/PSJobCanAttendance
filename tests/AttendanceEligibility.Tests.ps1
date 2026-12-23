@@ -163,6 +163,7 @@ Describe 'Daily work punch history' {
     }
 
     It 'uses the requested day and sends only the eligible punch for <Case>' -ForEach @(
+        @{ Case = 'date after quoted delimiter'; Html = $form.Replace('<input name=', '<input title="x > y" name=') + $empty; Allowed = 'work_start' }
         @{ Case = 'no punches'; Html = $form + $empty; Allowed = 'work_start' }
         @{ Case = 'clocked in'; Html = $form + ($table -f $start); Allowed = 'work_end' }
         @{ Case = 'clocked out before scheduled breaks'; Html = $form + ($table -f ($start + $end + $rests)); Allowed = 'work_start' }
