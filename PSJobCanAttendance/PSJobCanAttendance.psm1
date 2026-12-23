@@ -376,98 +376,214 @@ function Connect-JobCanCloudAttendance {
     }
 }
 
-function Get-AttendanceCellText {
-    param([string] $Html)
-
-    [Net.WebUtility]::HtmlDecode(($Html -replace '<[^>]*>', '')).Trim()
+class AttendanceRecord {
+    [datetime] $Date
+    [string] $Start
+    [string] $End
+    [string] $Status
 }
 
 function Get-AttendanceRowDate {
-    param([string] $Cell)
+    [OutputType([datetime])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string] $Cell)
 
-    # NOTE: The date menu also contains holiday and overtime links with different query keys.
-    $dates = foreach ($link in [regex]::Matches($Cell, '(?is)\bhref\s*=\s*["'']([^"'']+)["'']')) {
-        $url = [Net.WebUtility]::HtmlDecode($link.Groups[1].Value)
+    # NOTE: Inspect href in place to avoid a function call for every menu link.
+    $date = $null
+    foreach ($tag in $script:HtmlTag.Matches($Cell)) {
+        $url = $null
+        foreach ($attribute in $script:HtmlAttribute.Matches($tag.Value)) {
+            if ($attribute.Groups[1].Value -eq 'href') {
+                $url = [Net.WebUtility]::HtmlDecode($attribute.Groups['value'].Value)
+                break
+            }
+        }
+        if (!$url) {
+            continue
+        }
         $parts = @{}
         foreach ($pair in [regex]::Matches($url, '[?&](year|month|day)=(\d+)(?=[&#]|$)')) {
             $parts[$pair.Groups[1].Value] = [int]$pair.Groups[2].Value
         }
-        if ($parts.Count -eq 3) {
-            try {
-                [datetime]::new($parts.year, $parts.month, $parts.day)
-            }
-            catch {
-                throw 'Invalid attendance date.'
-            }
+        if ($parts.Count -ne 3) {
+            continue
         }
+        try {
+            $candidate = [datetime]::new($parts.year, $parts.month, $parts.day)
+        }
+        catch {
+            throw 'Invalid attendance date.'
+        }
+        if ($date -and $date -ne $candidate) {
+            throw 'Ambiguous attendance date.'
+        }
+        $date = $candidate
     }
-    $unique = @($dates | Sort-Object -Unique)
-    if ($unique.Count -ne 1) {
-        throw 'Missing or ambiguous attendance date.'
+    if (!$date) {
+        throw 'Missing attendance date.'
     }
-    $date = $unique[0]
-    $label = Get-AttendanceCellText $Cell
+    $label = [Net.WebUtility]::HtmlDecode(($Cell -replace $script:HtmlTag, '')).Trim()
     if ($label -match '^(\d{1,2})/(\d{1,2})(?!\d)' -and
         ($date.Month -ne [int]$Matches[1] -or $date.Day -ne [int]$Matches[2])) {
-        throw 'Attendance date does not match the displayed date.'
+        throw 'Inconsistent attendance date.'
     }
     return $date
 }
 
-function Find-AttendanceRecord {
-    [CmdletBinding()]
-    [OutputType([Hashtable])]
-    param (
-        [Parameter(Mandatory)]
-        [String]
-        $Content
-    )
+class AttendanceSheetRow {
+    [Collections.Generic.List[string]] $Cells = [Collections.Generic.List[string]]::new()
+    [bool] $HasHeading
+}
 
-    # NOTE: Only interpret flat tables. Determine column positions from their visible headings.
-    $required = '日付', '出勤時刻', '退勤時刻', '勤怠状況'
-    $result = $null
-    $html = $Content -replace '(?is)<!--.*?-->|<(script|style)\b[^>]*>.*?</\1>', ''
-    foreach ($table in [regex]::Matches($html, '(?is)<table\b[^>]*>(.*?)</table>')) {
-        $body = $table.Groups[1].Value -replace '(?is)<tfoot\b[^>]*>.*?</tfoot>', ''
-        $rows = [regex]::Matches($body, '(?is)<tr\b[^>]*>(.*?)</tr>')
-        if (!$rows.Count) { continue }
-        $headers = [regex]::Matches($rows[0].Groups[1].Value, '(?is)<th\b[^>]*>(.*?)</th>')
-        $columns = @{}
-        $duplicate = $false
-        for ($i = 0; $i -lt $headers.Count; $i++) {
-            $label = (Get-AttendanceCellText $headers[$i].Groups[1].Value) -replace '\s', ''
-            if ($label -in $required) {
-                if ($columns.ContainsKey($label)) { $duplicate = $true }
-                $columns[$label] = $i
-            }
+function Get-AttendanceTable {
+    [OutputType([Collections.Generic.List[AttendanceSheetRow]])]
+    param([Parameter(Mandatory)][string] $Content)
+
+    # NOTE: Match whole tags before dropping decoration. Retain links for the date reader.
+    $html = $Content -replace $script:SheetFilter, '${keep}'
+    $stack = [Collections.Generic.Stack[string]]::new()
+    $footer = $false
+    foreach ($token in $script:HtmlTag.Matches($html)) {
+        $name = $token.Groups['tag'].Value
+        if ($name -eq 'a' -or !$name) {
+            continue
         }
-        if ($columns.Count -ne $required.Count) { continue }
-        if ($duplicate) { throw 'Duplicate attendance heading.' }
-        if ($null -ne $result) { throw 'Multiple attendance tables found.' }
-        $result = @{}
-        for ($i = 1; $i -lt $rows.Count; $i++) {
-            $row = $rows[$i].Groups[1].Value
-            $cells = [regex]::Matches($row, '(?is)<td\b[^>]*>(.*?)</td>')
-            if ($cells.Count -ne $headers.Count) { throw 'Unexpected attendance column count.' }
-            $date = Get-AttendanceRowDate $cells[$columns['日付']].Groups[1].Value
-            if ($result.ContainsKey($date)) { throw 'Duplicate attendance date.' }
-            $start = Get-AttendanceCellText $cells[$columns['出勤時刻']].Groups[1].Value
-            $end = Get-AttendanceCellText $cells[$columns['退勤時刻']].Groups[1].Value
-            if ($end -eq '(勤務中)' -and $start) { $end = '' }
-            $timePattern = '^(?:(?:[0-3][0-9]|4[0-7]):[0-5][0-9])?$'
-            if ($start -notmatch $timePattern -or $end -notmatch $timePattern) {
-                throw 'Unrecognized attendance time.'
+        if (!$token.Groups['end'].Length) {
+            switch ($name) {
+                'table' {
+                    if ($stack.Count) {
+                        throw 'Nested attendance table.'
+                    }
+                    $table = [Collections.Generic.List[AttendanceSheetRow]]::new()
+                }
+                'tfoot' {
+                    if (!$stack.Count -or $stack.Peek() -ne 'table') {
+                        throw 'Invalid attendance footer.'
+                    }
+                    $footer = $true
+                }
+                'tr' {
+                    if (!$stack.Count -or $stack.Peek() -notin 'table', 'tfoot') {
+                        throw 'Invalid attendance row.'
+                    }
+                    $row = [AttendanceSheetRow]::new()
+                }
+                default {
+                    if (!$stack.Count -or $stack.Peek() -ne 'tr') {
+                        throw 'Invalid attendance cell.'
+                    }
+                    $offset = $token.Index + $token.Length
+                }
             }
-            $result[$date] = [PSCustomObject]@{
-                Date = $date
-                Start = $start
-                End = $end
-                Status = Get-AttendanceCellText $cells[$columns['勤怠状況']].Groups[1].Value
+            $stack.Push($name)
+            continue
+        }
+        if (!$stack.Count -or $stack.Pop() -ne $name) {
+            throw 'Mismatched attendance tags.'
+        }
+
+        if ($footer -and $name -ne 'tfoot') {
+            continue
+        }
+        switch ($name) {
+            'tfoot' { $footer = $false }
+            'table' { , $table }
+            'tr' { $table.Add($row) }
+            default {
+                if ($name -eq 'th') {
+                    $row.HasHeading = $true
+                }
+                # NOTE: Only th may supply a column name. Keep positions for non-heading cells.
+                if (!$table.Count -and $name -ne 'th') {
+                    $row.Cells.Add('')
+                }
+                else {
+                    $row.Cells.Add($html.Substring($offset, $token.Index - $offset))
+                }
             }
         }
     }
-    if ($null -eq $result -or $result.Count -eq 0) { throw 'No attendance rows found.' }
-    return $result
+    if ($stack.Count) {
+        throw 'Incomplete attendance table.'
+    }
+}
+
+function Read-AttendanceTable {
+    [OutputType([Collections.Generic.List[hashtable]])]
+    param(
+        [Parameter(Mandatory)][string] $Content,
+        [Parameter(Mandatory)][string[]] $Headers
+    )
+
+    $found = $false
+    $rows = [Collections.Generic.List[hashtable]]::new()
+    foreach ($table in @(Get-AttendanceTable $Content)) {
+        if (!$table.Count) {
+            continue
+        }
+        $columns = @{}
+        $duplicate = $false
+        $index = 0
+        foreach ($raw in $table[0].Cells) {
+            $label = [Net.WebUtility]::HtmlDecode(($raw -replace $script:HtmlTag, '')) -replace '\s', ''
+            if ($label -in $Headers) {
+                if ($columns.ContainsKey($label)) {
+                    $duplicate = $true
+                }
+                $columns[$label] = $index
+            }
+            $index++
+        }
+        if ($columns.Count -ne $Headers.Count) {
+            continue
+        }
+        if ($found -or $duplicate) {
+            throw 'Ambiguous attendance table.'
+        }
+        $found = $true
+        for ($i = 1; $i -lt $table.Count; $i++) {
+            $row = $table[$i]
+            if ($row.HasHeading -or $row.Cells.Count -ne $index) {
+                throw 'Invalid attendance row.'
+            }
+            $values = @{}
+            foreach ($key in $Headers) {
+                $values[$key] = $row.Cells[$columns[$key]]
+            }
+            $rows.Add($values)
+        }
+    }
+    if (!$rows.Count) {
+        throw 'Missing attendance rows.'
+    }
+    return , $rows
+}
+
+function Find-AttendanceRecord {
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)][string] $Content)
+
+    $rows = Read-AttendanceTable -Content $Content -Headers '日付', '出勤時刻', '退勤時刻', '勤怠状況'
+    $records = @{}
+    $timePattern = '^(?:(?:[0-3][0-9]|4[0-7]):[0-5][0-9])?$'
+    foreach ($row in $rows) {
+        $record = [AttendanceRecord]::new()
+        $record.Date = Get-AttendanceRowDate $row['日付']
+        if ($records.ContainsKey($record.Date)) {
+            throw 'Duplicate attendance date.'
+        }
+        $record.Start = [Net.WebUtility]::HtmlDecode(($row['出勤時刻'] -replace $script:HtmlTag, '')).Trim()
+        $record.End = [Net.WebUtility]::HtmlDecode(($row['退勤時刻'] -replace $script:HtmlTag, '')).Trim()
+        $record.Status = [Net.WebUtility]::HtmlDecode(($row['勤怠状況'] -replace $script:HtmlTag, '')).Trim()
+        if ($record.End -eq '(勤務中)' -and $record.Start) {
+            $record.End = ''
+        }
+        if ($record.Start -notmatch $timePattern -or $record.End -notmatch $timePattern) {
+            throw 'Invalid attendance time.'
+        }
+        $records[$record.Date] = $record
+    }
+    return $records
 }
 
 function Get-AttendancePage {
@@ -577,6 +693,10 @@ $script:HtmlAttribute = [regex]::new('(?s)([\w:-]+)\s*=\s*(?:"(?<value>[^"]*)"|'
     $limit = [timespan]::FromSeconds(2)
     $tag = '(?is)<!--.*?-->|<(script|style)' + $tagTail + '.*?</\1\s*>|<(?<end>/?)(?<tag>[a-z][\w:-]*)' + $tagTail
     $script:HtmlTag = [regex]::new($tag, [Text.RegularExpressions.RegexOptions]::None, $limit)
+
+    # NOTE: Keep only the structure and links needed by the monthly sheet.
+    $keep = '(?<keep>(?:</?(?:table|tr|th|td|tfoot)|<a)' + $tagTail + ')'
+    $script:SheetFilter = [regex]::new('(?is)' + $keep + '|' + $tag, [Text.RegularExpressions.RegexOptions]::None, $limit)
 
     # Skip runs of unrelated markup without treating quoted inputs as fields.
     $other = '(?:</?(?!(?:form|input|style|script)(?=[\s/>]))[a-z][\w:-]*' + $tagTail + '[^<]*)+'
