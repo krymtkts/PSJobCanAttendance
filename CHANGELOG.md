@@ -6,11 +6,12 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Changed
 
-- Use a new HTML parser to read punch history.
+- Use a shared HTML parser for punch history, sign-in, punches, and attendance edits.
 
 ### Fixed
 
 - Ignore tag-like text in HTML attributes when reading punch history. Stop before punching if the history contains more than one table or an unrecognized empty state.
+- Ignore commented inputs and handle `>` inside quoted attributes when reading form fields.
 
 ## [1.3.0] - 2026-12-23
 
