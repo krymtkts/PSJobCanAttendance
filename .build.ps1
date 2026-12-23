@@ -129,6 +129,39 @@ Task ValidateReleaseMetadata {
     Assert-KeepAChangelogReleaseMetadata @metadata
 }
 
+Task ReleaseTag ValidateReleaseMetadata, {
+    if ([string]::IsNullOrWhiteSpace($ReleaseTag)) {
+        throw '-ReleaseTag is required.'
+    }
+
+    $gitReleaseTag = ($ReleaseTag -replace '^refs/tags/', '').Trim()
+    $changes = git -C $PSScriptRoot status --porcelain=v1 --untracked-files=all
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Failed to inspect Git working tree status.'
+    }
+    if ($changes) {
+        throw "Git working tree must be clean before release tagging. Remaining changes: $($changes -join '; ')"
+    }
+
+    $existingTag = git -C $PSScriptRoot tag --list $gitReleaseTag
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to inspect local release tag '$gitReleaseTag'."
+    }
+    if ($existingTag) {
+        throw "Local release tag '$gitReleaseTag' already exists."
+    }
+
+    $releaseNotes = Get-KeepAChangelogEntry -Path $ChangelogPath -ReleaseTag $ReleaseTag
+    if (!$releaseNotes.EndsWith("`n")) {
+        $releaseNotes += "`n"
+    }
+    git -C $PSScriptRoot tag --sign --cleanup=verbatim $gitReleaseTag --message $releaseNotes
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to create signed release tag '$gitReleaseTag'."
+    }
+    Write-Host "Created local signed release tag '$gitReleaseTag'." -ForegroundColor Green
+}
+
 Task Release ValidateReleaseMetadata, ReleaseTestAll, {
     Get-PSResourceRepository -Name PSGallery | Out-Null
     $publishParameters = @{
