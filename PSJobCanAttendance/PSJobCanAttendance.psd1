@@ -79,6 +79,8 @@
         'Clear-JobCanOtpProvider'
         'Send-JobCanBeginningWork'
         'Send-JobCanFinishingWork'
+        'Send-JobCanBeginningRest'
+        'Send-JobCanFinishingRest'
         'Edit-JobCanAttendance'
         'Remove-JobCanAttendance'
         'Get-JobCanAttendance'

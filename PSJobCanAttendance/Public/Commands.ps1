@@ -121,6 +121,72 @@ function Send-JobCanFinishingWork {
     }
 }
 
+function Send-JobCanBeginningRest {
+    [CmdletBinding()]
+    param (
+        [Parameter()]
+        [ValidateNotNullOrEmpty()]
+        [string]
+        $AditGroupId,
+        [switch] $Quiet
+    )
+    begin {
+        Write-JobCanMessage 'try to begin rest.' -Quiet:$Quiet
+    }
+
+    process {
+        Restore-JobCanAuthentication
+        $allowReauthentication = $null -ne $script:MySession
+        Connect-JobCanCloudAttendance -Quiet:$Quiet
+        $Recordable = Test-CanRecord rest_start -AllowReauthentication:$allowReauthentication -Quiet:$Quiet
+        if ($Recordable) {
+            Send-TimeRecord -TimeRecordEvent rest_start -AditGroupId $AditGroupId -Quiet:$Quiet
+        }
+    }
+
+    end {
+        if ($Recordable) {
+            Write-JobCanMessage 'began rest!! 😪' -Quiet:$Quiet
+        }
+        else {
+            Write-JobCanMessage 'Cannot record. A break cannot start now. 😅' -Quiet:$Quiet
+        }
+    }
+}
+
+function Send-JobCanFinishingRest {
+    [CmdletBinding()]
+    param (
+        [Parameter()]
+        [ValidateNotNullOrEmpty()]
+        [string]
+        $AditGroupId,
+        [switch] $Quiet
+    )
+    begin {
+        Write-JobCanMessage 'try to finish rest.' -Quiet:$Quiet
+    }
+
+    process {
+        Restore-JobCanAuthentication
+        $allowReauthentication = $null -ne $script:MySession
+        Connect-JobCanCloudAttendance -Quiet:$Quiet
+        $Recordable = Test-CanRecord rest_end -AllowReauthentication:$allowReauthentication -Quiet:$Quiet
+        if ($Recordable) {
+            Send-TimeRecord -TimeRecordEvent rest_end -AditGroupId $AditGroupId -Quiet:$Quiet
+        }
+    }
+
+    end {
+        if ($Recordable) {
+            Write-JobCanMessage 'finished rest!! 😭' -Quiet:$Quiet
+        }
+        else {
+            Write-JobCanMessage 'Cannot record. A break cannot end now. 😅' -Quiet:$Quiet
+        }
+    }
+}
+
 function Edit-JobCanAttendance {
     [CmdletBinding()]
     param (

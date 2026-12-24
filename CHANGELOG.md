@@ -17,6 +17,7 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Fixed
 
+- Export `Send-JobCanBeginningRest` and `Send-JobCanFinishingRest` after module import.
 - Ignore deleted attendance edits when checking whether you can punch in, out or take a break.
 - Ignore tag-like text in HTML attributes when reading punch history. Stop before punching if the history contains more than one table or an unrecognized empty state.
 - Ignore commented inputs and handle `>` inside quoted attributes when reading form fields.
