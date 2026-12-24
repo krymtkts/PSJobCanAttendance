@@ -66,6 +66,10 @@ class HtmlRegion {
     }
 }
 
+# Bind each list to this module's row type even after importing another copy.
+$script:AttendanceSheetRowListType = [Collections.Generic.List`1].MakeGenericType([AttendanceSheetRow])
+$script:PunchHistoryRowListType = [Collections.Generic.List`1].MakeGenericType([PunchHistoryRow])
+
 $script:HtmlAttribute = [regex]::new('(?s)([\w:-]+)\s*=\s*(?:"(?<value>[^"]*)"|''(?<value>[^'']*)''|(?<value>[^\s>]+))')
 & {
     # Consume quoted attributes as a unit, including adjacent attributes without whitespace.

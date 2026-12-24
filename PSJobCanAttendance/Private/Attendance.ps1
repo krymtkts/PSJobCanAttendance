@@ -45,7 +45,9 @@
 }
 
 function Get-AttendanceTable {
-    [OutputType([Collections.Generic.List[AttendanceSheetRow]])]
+    # Returns List[AttendanceSheetRow]. Use IList here because PowerShell can resolve
+    # the generic type in OutputType using a previous module copy's row type.
+    [OutputType([Collections.IList])]
     param([Parameter(Mandatory)][string] $Content)
 
     # NOTE: Match whole tags before dropping decoration. Retain links for the date reader.
@@ -63,7 +65,7 @@ function Get-AttendanceTable {
                     if ($stack.Count) {
                         throw 'Nested attendance table.'
                     }
-                    $table = [Collections.Generic.List[AttendanceSheetRow]]::new()
+                    $table = $script:AttendanceSheetRowListType::new()
                 }
                 'tfoot' {
                     if (!$stack.Count -or $stack.Peek() -ne 'table') {
@@ -248,7 +250,7 @@ function Get-PunchHistoryRow {
 
     $markup = if ($IncludeActions) { '修正・削除・取下げ' }
     $rows = Read-HtmlTable -Region $region -MarkupColumn $markup -Headers '打刻区分', '時刻', '修正・削除・取下げ'
-    $records = [Collections.Generic.List[PunchHistoryRow]]::new()
+    $records = $script:PunchHistoryRowListType::new()
     foreach ($row in $rows) {
         $clock = $row['時刻']
         $record = [PunchHistoryRow]::new()
@@ -263,7 +265,7 @@ function Get-PunchHistoryRow {
         $records.Add($record)
     }
     if ($IncludeActions) {
-        Assert-UniquePunchForm -Rows $records.ToArray()
+        Assert-UniquePunchForm -Actions $records.Actions
     }
     return $records
 }
