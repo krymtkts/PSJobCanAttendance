@@ -80,6 +80,7 @@
         'Send-JobCanBeginningWork'
         'Send-JobCanFinishingWork'
         'Edit-JobCanAttendance'
+        'Remove-JobCanAttendance'
         'Get-JobCanAttendance'
         'Get-DaysInMonth'
         'New-JobCanAttendanceRecord'

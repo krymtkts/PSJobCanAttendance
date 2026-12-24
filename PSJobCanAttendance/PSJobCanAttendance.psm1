@@ -663,8 +663,13 @@ class PunchHistoryRow {
     [string] $Event
     [string] $Time
     [string] $Status
+    [string] $Actions
     [bool] $HasStrike
     [bool] $IsFullyStruck
+
+    [bool] IsDeleted() {
+        return !$this.Event -and $this.IsFullyStruck -and $this.Status -in '-', '削除済み'
+    }
 }
 
 class HtmlRegion {
@@ -868,7 +873,8 @@ function Read-HtmlTable {
         [Parameter(Mandatory)]
         [ValidatePattern('\S')]
         [string[]]
-        $Headers
+        $Headers,
+        [string] $MarkupColumn
     )
 
     $columns = @{}
@@ -927,6 +933,9 @@ function Read-HtmlTable {
                 HasStrike = $hasStrike
                 IsFullyStruck = $hasStrike -and $raw -match '^\s*<s>[^<>&]+</s>\s*(?:<br\s*/?>)?\s*$'
             }
+            if ($columns[$column] -eq $MarkupColumn) {
+                $row[$MarkupColumn].Markup = $raw
+            }
         }
     }
     if (!$rows.Count) {
@@ -939,7 +948,8 @@ function Get-PunchHistoryRow {
     [OutputType([PunchHistoryRow])]
     param(
         [Parameter(Mandatory)]
-        [string] $Content
+        [string] $Content,
+        [switch] $IncludeActions
     )
 
     $region = Find-HtmlRegion -Content $Content -Tag div -Id 'logs-table' -RequireUnique
@@ -953,7 +963,8 @@ function Get-PunchHistoryRow {
         throw 'Cannot determine punch eligibility: invalid punch history.'
     }
 
-    $rows = Read-HtmlTable -Region $region -Headers '打刻区分', '時刻', '修正・削除・取下げ'
+    $markup = if ($IncludeActions) { '修正・削除・取下げ' }
+    $rows = Read-HtmlTable -Region $region -MarkupColumn $markup -Headers '打刻区分', '時刻', '修正・削除・取下げ'
     $records = [Collections.Generic.List[PunchHistoryRow]]::new()
     foreach ($row in $rows) {
         $clock = $row['時刻']
@@ -961,9 +972,15 @@ function Get-PunchHistoryRow {
         $record.Event = $row['打刻区分'].Text
         $record.Time = $clock.Text
         $record.Status = $row['修正・削除・取下げ'].Text
+        if ($IncludeActions) {
+            $record.Actions = $row['修正・削除・取下げ'].Markup
+        }
         $record.HasStrike = $clock.HasStrike
         $record.IsFullyStruck = $clock.IsFullyStruck
         $records.Add($record)
+    }
+    if ($IncludeActions) {
+        Assert-UniquePunchForm -Rows $records.ToArray()
     }
     return $records
 }
@@ -974,7 +991,8 @@ function Get-PunchHistory {
         [Parameter(Mandatory)]
         [string] $Content,
         [Parameter(Mandatory)]
-        [datetime] $Date
+        [datetime] $Date,
+        [switch] $IncludeActions
     )
 
     $fields = Get-AttendanceEditField -Content $Content -Names year, month, day
@@ -984,18 +1002,23 @@ function Get-PunchHistory {
         throw 'Cannot determine punch eligibility: unexpected history date.'
     }
 
-    Get-PunchHistoryRow -Content $Content | ForEach-Object {
+    Get-PunchHistoryRow -Content $Content -IncludeActions:$IncludeActions | ForEach-Object {
         if ($_.Time -notmatch '^(?:[0-3][0-9]|4[0-7]):[0-5][0-9]$') {
             throw 'Cannot determine punch eligibility: invalid punch time.'
         }
-        if (!$_.Event -and $_.IsFullyStruck -and $_.Status -eq '-') {
+        if ($_.IsDeleted()) {
             return
         }
         if ($_.Event -notin '出勤', '退勤', '休憩開始', '休憩終了' -or $_.HasStrike -or
             ($_.Status -replace '\s', '') -notmatch '^(?:承認済み|-)(?:通信中)?(?:修正)?(?:削除)?$') {
             throw 'Cannot determine punch eligibility: unknown or pending punch.'
         }
-        [PSCustomObject]@{ Event = $_.Event; Time = $_.Time }
+        if ($IncludeActions) {
+            $_
+        }
+        else {
+            [PSCustomObject]@{ Event = $_.Event; Time = $_.Time }
+        }
     }
 }
 
@@ -1169,7 +1192,8 @@ function Invoke-AttendanceSubmission {
         [Parameter(Mandatory)]
         [hashtable] $Request,
         [Parameter(Mandatory)]
-        [string] $FailureMessage
+        [string] $FailureMessage,
+        [switch] $PassThru
     )
 
     try {
@@ -1181,6 +1205,9 @@ function Invoke-AttendanceSubmission {
     Write-Verbose "Attendance POST HTTP $([int]$response.StatusCode)"
     if (!(Test-AttendanceSubmission -StatusCode $response.StatusCode -Content $response.Content)) {
         throw $FailureMessage
+    }
+    if ($PassThru) {
+        return ConvertFrom-Json -InputObject $response.Content -ErrorAction Stop
     }
 }
 
@@ -1651,6 +1678,260 @@ function Edit-JobCanAttendance {
     end {
         if ($Completed) {
             Write-JobCanMessage 'editing completed!! 👍' -Quiet:$Quiet
+        }
+    }
+}
+
+function Assert-UniquePunchForm {
+    param(
+        [Parameter(Mandatory)]
+        [PunchHistoryRow[]] $Rows
+    )
+
+    # NOTE: Remark forms can repeat the punch ID. Only inspect the action column.
+    $forms = [Collections.Generic.HashSet[string]]::new()
+    $punches = [Collections.Generic.HashSet[string]]::new()
+    $Rows | ForEach-Object {
+        $script:HtmlFormTag.Matches($_.Actions) | ForEach-Object {
+            $tag = $_.Value
+            $name = $_.Groups['tag'].Value
+            if ($name -eq 'form' -and !$_.Groups['end'].Length) {
+                $id = Get-HtmlAttribute $tag id
+                if ($id -and !$forms.Add($id)) {
+                    throw 'Duplicate punch form.'
+                }
+            }
+            elseif ($name -eq 'input' -and (Get-HtmlAttribute $tag name) -ceq 'adit_id') {
+                if (!$punches.Add((Get-HtmlAttribute $tag value))) {
+                    throw 'Duplicate punch ID.'
+                }
+            }
+        }
+    }
+}
+
+function Assert-RemovalAction {
+    param(
+        [Parameter(Mandatory)]
+        [HtmlRegion] $Form,
+        [Parameter(Mandatory)]
+        [string] $ButtonId,
+        [switch] $Deleted
+    )
+
+    $buttons = @($script:HtmlTag.Matches($Form.Inner) | Where-Object {
+            $_.Groups['tag'].Value -in 'a', 'button' -and !$_.Groups['end'].Length
+        } | Where-Object { (Get-HtmlAttribute $_.Value id) -cmatch '^delete-[0-9]+_button\z' })
+    if ($Deleted) {
+        if ($buttons.Count) {
+            throw 'The punch still has a delete action.'
+        }
+        return
+    }
+    if ($buttons.Count -ne 1) {
+        throw 'Missing or ambiguous punch delete action.'
+    }
+
+    $tag = $buttons[0].Value
+    $name = $buttons[0].Groups['tag'].Value
+    $button = Find-HtmlRegion -Content $Form.Inner -Tag $name -Id $ButtonId -RequireUnique
+    $label = [Net.WebUtility]::HtmlDecode($script:HtmlTag.Replace($button.Inner, '')).Trim()
+    if ($label -cne '削除') {
+        throw 'Unexpected punch delete label.'
+    }
+
+    $disabled = $tag -match '\sdisabled[\s=>]' -or (Get-HtmlAttribute $tag aria-disabled) -eq 'true'
+    $classes = (Get-HtmlAttribute $tag class) -split '\s+'
+    if ($disabled -or 'disabled' -in $classes) {
+        throw 'Disabled punch delete action.'
+    }
+}
+
+function Test-RemovalFieldMatch {
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [hashtable] $Actual,
+        [Parameter(Mandatory)]
+        [hashtable] $Expected
+    )
+
+    $different = $Expected.Keys | Where-Object { $Actual[$_] -cne $Expected[$_] }
+    return !$different
+}
+
+function Get-RemovalForm {
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Actions,
+        [switch] $Deleted
+    )
+
+    $forms = @($script:HtmlTag.Matches($Actions) | Where-Object {
+            $_.Groups['tag'].Value -eq 'form' -and !$_.Groups['end'].Length
+        })
+    if ($forms.Count -ne 1 -or (Get-HtmlAttribute $forms[0].Value method) -ne 'POST') {
+        throw 'Invalid punch form.'
+    }
+    $id = Get-HtmlAttribute $forms[0].Value id
+    if ($id -cnotmatch '^logs-form-([0-9]+)\z') {
+        throw 'Invalid punch form ID.'
+    }
+    $buttonId = "delete-$($Matches[1])_button"
+    $form = Find-HtmlRegion -Content $Actions -Tag form -Id $id -RequireUnique
+    Assert-RemovalAction -Form $form -ButtonId $buttonId -Deleted:$Deleted
+
+    $fields = Get-HtmlForm -Content $form.Inner
+    $names = 'token', 'year', 'month', 'day', 'client_id', 'employee_id', 'minutes', 'adit_id', 'type'
+    Get-HtmlFieldValue -Inputs $fields.Inputs -Names $names -CaseSensitive -Description 'punch field'
+}
+
+function Get-RemovalRequestBody {
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Content,
+        [Parameter(Mandatory)]
+        [datetime] $Date,
+        [Parameter(Mandatory)]
+        [string] $Time,
+        [Parameter(Mandatory)]
+        [string] $Event
+    )
+
+    $rows = @(Get-PunchHistory -Content $Content -Date $Date -IncludeActions |
+            Where-Object { $_.Event -eq $Event -and $_.Time -eq $Time })
+    if ($rows.Count -ne 1) {
+        throw 'Expected a single matching punch.'
+    }
+    $body = Get-RemovalForm -Actions $rows[0].Actions
+    $edit = Get-AttendanceEditForm -Content $Content
+    $firstToken = (Get-HtmlForm -Content $Content).Inputs |
+        Where-Object { (Get-HtmlAttribute $_ name) -ceq 'token' } | Select-Object -First 1
+    if ($body.token -cne (Get-HtmlAttribute $firstToken value)) {
+        throw 'Unexpected page token.'
+    }
+
+    $minutes = [int]$Time.Substring(0, 2) * 60 + [int]$Time.Substring(3)
+    $expected = @{
+        token = $edit.Token
+        client_id = $edit.ClientId
+        employee_id = $edit.EmployeeId
+        year = [string]$Date.Year
+        month = [string]$Date.Month
+        day = [string]$Date.Day
+        minutes = [string]$minutes
+    }
+    if (!(Test-RemovalFieldMatch -Actual $body -Expected $expected)) {
+        throw 'Punch fields do not match the selected record.'
+    }
+
+    $validId = $body.adit_id -cmatch '^[1-9][0-9]*\z'
+    $knownType = $body.type -cin 'a', 'm'
+    if (!$validId -or !$knownType) {
+        throw 'Invalid punch ID or type.'
+    }
+    return $body
+}
+
+function Test-RemovalResult {
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [pscustomobject] $Result,
+        [Parameter(Mandatory)]
+        [hashtable] $Body,
+        [Parameter(Mandatory)]
+        [string] $Time
+    )
+
+    if ($Result.error -or $Result.log_table -isnot [string]) {
+        return $false
+    }
+    $content = '<div id="logs-table">' + $Result.log_table + '</div>'
+    $removed = @(Get-PunchHistoryRow -Content $content -IncludeActions | Where-Object {
+            $_.Time -eq $Time -and $_.IsDeleted()
+        } | ForEach-Object { Get-RemovalForm -Actions $_.Actions -Deleted } |
+        Where-Object { $_.adit_id -ceq $Body.adit_id })
+    if ($removed.Count -ne 1) {
+        return $false
+    }
+    $expected = $Body.Clone()
+    $expected.Remove('token')
+    return Test-RemovalFieldMatch -Actual $removed[0] -Expected $expected
+}
+
+function Remove-JobCanAttendance {
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
+    param(
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)]
+        [ValidateSet('work_start', 'work_end', 'rest_start', 'rest_end')]
+        [string] $TimeRecordEvent,
+        [Parameter(Mandatory, Position = 0, ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [ValidateNotNullOrEmpty()]
+        [datetime[]] $RecordTime,
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [switch] $AfterMidnight,
+        [switch] $Quiet
+    )
+
+    begin {
+        Write-JobCanMessage 'start removing time records.' -Quiet:$Quiet
+        if ($WhatIfPreference -and !$script:JCCredential -and !(Test-Path -LiteralPath $script:JCCredentialPath)) {
+            throw 'Set JobCan credentials with Set-JobCanAuthentication before using -WhatIf.'
+        }
+        Restore-JobCanAuthentication
+        $allowReauthentication = $null -ne $script:MySession
+        Connect-JobCanCloudAttendance -Quiet:$Quiet
+        $events = @{ work_start = '出勤'; work_end = '退勤'; rest_start = '休憩開始'; rest_end = '休憩終了' }
+        $batch = @{ Completed = $false; Skipped = $false }
+    }
+    process {
+        $RecordTime | ForEach-Object {
+            $stamp = ConvertTo-AttendanceEditDateTime -RecordTime $_ -AfterMidnight:$AfterMidnight
+            $date = [datetime]::new($stamp.Year, $stamp.Month, $stamp.Day)
+            $time = $stamp.Time.Insert(2, ':')
+            $target = '{0} {1} {2}' -f $TimeRecordEvent, $date.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture), $time
+            $uri = 'https://ssl.jobcan.jp/employee/adit/modify/?year={0}&month={1}&day={2}' -f $stamp.Year, $stamp.Month, $stamp.Day
+            $content = Get-AttendancePage -Uri $uri -AllowReauthentication:$allowReauthentication -Quiet:$Quiet
+            $allowReauthentication = $false
+            try {
+                $body = Get-RemovalRequestBody -Content $content -Date $date -Time $time -Event $events[$TimeRecordEvent]
+            }
+            catch {
+                throw "Cannot identify a single removable time record. $target"
+            }
+            if (!$PSCmdlet.ShouldProcess($target, 'Remove time record')) {
+                $batch.Skipped = $true
+                return
+            }
+
+            $request = @{
+                Method = 'Post'
+                Uri = 'https://ssl.jobcan.jp/employee/adit/delete/'
+                WebSession = $script:MySession
+                MaximumRedirection = 0
+                Body = $body
+            }
+            $failure = "Could not confirm removal of $target. Check history before retrying."
+            $result = Invoke-AttendanceSubmission -Request $request -FailureMessage $failure -PassThru
+            try {
+                $confirmed = Test-RemovalResult -Result $result -Body $body -Time $time
+            }
+            catch {
+                throw $failure
+            }
+            if (!$confirmed) {
+                throw $failure
+            }
+            Write-JobCanMessage "Succeed to remove time record. $target" -Quiet:$Quiet
+            $batch.Completed = $true
+        }
+    }
+    end {
+        if ($batch.Completed -and !$batch.Skipped) {
+            Write-JobCanMessage 'removal completed!! 👍' -Quiet:$Quiet
         }
     }
 }
