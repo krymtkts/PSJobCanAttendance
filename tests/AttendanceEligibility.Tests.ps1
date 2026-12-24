@@ -168,6 +168,8 @@ Describe 'Daily work punch history' {
         @{ Case = 'clocked in'; Html = $form + ($table -f $start); Allowed = 'work_end' }
         @{ Case = 'clocked out before scheduled breaks'; Html = $form + ($table -f ($start + $end + $rests)); Allowed = 'work_start' }
         @{ Case = 'deleted clock-out'; Html = $form + ($table -f ($start + $deleted + $rests)); Allowed = 'work_end' }
+        @{ Case = 'deleted edit'; Html = $form + ($table -f ($start + $deleted.Replace('>-<', '>削除済み<'))); Allowed = 'work_end' }
+        @{ Case = 'unstruck deletion label'; Html = $form + ($table -f $deleted.Replace('>-<', '>削除済み<').Replace('<s>10:00</s>', '10:00')) }
         @{ Case = 'deleted only'; Html = $form + ($table -f $deleted); Allowed = 'work_start' }
         @{ Case = 'second shift'; Html = $form + ($table -f ($start.Replace('08:', '11:') + $start + $end)); Allowed = 'work_end' }
         @{ Case = 'future start'; Html = $form + ($table -f $start.Replace('08:', '14:')); Allowed = 'none' }
