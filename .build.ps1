@@ -53,12 +53,12 @@ $TestsPath = Join-Path $PSScriptRoot 'tests'
 
 Task . TestAll
 
-Task TestAll Lint, Test
+Task TestAll Lint, ReleaseTestAll
 
 Task Lint {
     $ModuleSrcPath, $PSCommandPath | ForEach-Object {
         Write-Host "Linting ${_}..."
-        $warnings = Invoke-ScriptAnalyzer -Path $_ -Settings $ScriptAnalyzerSettingsPath
+        $warnings = Invoke-ScriptAnalyzer -Path $_ -Recurse:($_ -eq $ModuleSrcPath) -Settings $ScriptAnalyzerSettingsPath
         if ($warnings) {
             $warnings
             throw "Invoke-ScriptAnalyzer for ${_} failed."
@@ -95,6 +95,9 @@ Task Stage {
     }
     New-Item -ItemType Directory -Path $ModulePublishPath -Force | Out-Null
     Copy-Item -LiteralPath $ModuleManifestPath, $ModuleScriptPath -Destination $ModulePublishPath
+    'Private', 'Public' | ForEach-Object {
+        Copy-Item -LiteralPath (Join-Path $ModuleSrcPath $_) -Destination $ModulePublishPath -Recurse
+    }
 }
 
 Task Import Stage, {

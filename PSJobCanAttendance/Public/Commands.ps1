@@ -1,0 +1,370 @@
+﻿function Set-JobCanAuthentication {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [PSCredential] $Credential
+    )
+
+    if (-not $Credential) {
+        $message = 'Please provide your JobCan user and password.'
+        $message = $message + "These credential is being cached into $script:JCCredentialPath. To clear caching, call Clear-JobCanAuthentication."
+        $Credential = Get-Credential -Message $message
+    }
+    $store = @{
+        EmailOrStaffCode = $Credential.UserName;
+        Password = $Credential.Password | ConvertFrom-SecureString;
+    }
+
+    if ($PSCmdlet.ShouldProcess($script:JCCredentialPath)) {
+        $script:JCCredential = [JCCredentialStore]::new(
+            $Credential.UserName, $Credential.Password)
+        $script:MySession = $null
+        New-Item -Path $script:JCCredentialPath -Force | Out-Null
+        $store | ConvertTo-Json -Compress | Set-Content -Path $script:JCCredentialPath -Force
+    }
+}
+
+function Clear-JobCanAuthentication {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+    )
+
+    if (!$PSCmdlet.ShouldProcess($script:JCCredentialPath)) {
+        return
+    }
+    $script:MySession = $null
+    $script:JCCredential = $null
+    Remove-Item -Path $script:JCCredentialPath -Force -ErrorAction SilentlyContinue
+}
+
+function Set-JobCanOtpProvider {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [scriptblock]
+        $OtpProvider
+    )
+    if ($PSCmdlet.ShouldProcess('JobCan OTP provider')) {
+        $script:OtpProvider = $OtpProvider
+    }
+}
+
+function Clear-JobCanOtpProvider {
+    [CmdletBinding()]
+    param()
+    $script:OtpProvider = $null
+}
+
+function Send-JobCanBeginningWork {
+    [CmdletBinding()]
+    param (
+        [Parameter()]
+        [ValidateNotNullOrEmpty()]
+        [string]
+        $AditGroupId,
+        [switch] $Quiet
+    )
+    begin {
+        Write-JobCanMessage 'try to begin work.' -Quiet:$Quiet
+    }
+
+    process {
+        Restore-JobCanAuthentication
+        $allowReauthentication = $null -ne $script:MySession
+        Connect-JobCanCloudAttendance -Quiet:$Quiet
+        $Recordable = Test-CanRecord work_start -AllowReauthentication:$allowReauthentication -Quiet:$Quiet
+        if ($Recordable) {
+            Send-TimeRecord -TimeRecordEvent work_start -AditGroupId $AditGroupId -Quiet:$Quiet
+        }
+    }
+
+    end {
+        if ($Recordable) {
+            Write-JobCanMessage 'began work!! 😪' -Quiet:$Quiet
+        }
+        else {
+            Write-JobCanMessage "Cannot record. It's already begun. 😅" -Quiet:$Quiet
+        }
+    }
+}
+
+function Send-JobCanFinishingWork {
+    [CmdletBinding()]
+    param (
+        [Parameter()]
+        [ValidateNotNullOrEmpty()]
+        [string]
+        $AditGroupId,
+        [switch] $Quiet
+    )
+    begin {
+        Write-JobCanMessage 'try to finish work.' -Quiet:$Quiet
+    }
+
+    process {
+        Restore-JobCanAuthentication
+        $allowReauthentication = $null -ne $script:MySession
+        Connect-JobCanCloudAttendance -Quiet:$Quiet
+        $Recordable = Test-CanRecord work_end -AllowReauthentication:$allowReauthentication -Quiet:$Quiet
+        if ($Recordable) {
+            Send-TimeRecord -TimeRecordEvent work_end -AditGroupId $AditGroupId -Quiet:$Quiet
+        }
+    }
+
+    end {
+        if ($Recordable) {
+            Write-JobCanMessage 'finished work!! 🍻' -Quiet:$Quiet
+        }
+        else {
+            Write-JobCanMessage 'Cannot record. It was already over. 😅' -Quiet:$Quiet
+        }
+    }
+}
+
+function Edit-JobCanAttendance {
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory,
+            ValueFromPipelineByPropertyName)]
+        [ValidateSet('work_start', 'work_end', 'rest_start', 'rest_end')]
+        $TimeRecordEvent,
+        [Parameter()]
+        [ValidateNotNullOrEmpty()]
+        [string]
+        $AditGroupId,
+        [Parameter(Mandatory,
+            Position = 0,
+            ValueFromPipeline,
+            ValueFromPipelineByPropertyName
+        )]
+        [ValidateNotNullOrEmpty()]
+        [DateTime[]]
+        $RecordTime,
+        [Parameter()]
+        [string]
+        $Notice = '',
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [switch]
+        $AfterMidnight,
+        [switch] $Quiet
+    )
+    begin {
+        Write-JobCanMessage 'start editing.' -Quiet:$Quiet
+        Restore-JobCanAuthentication
+        $allowReauthentication = $null -ne $script:MySession
+        Connect-JobCanCloudAttendance -Quiet:$Quiet
+        $Params = @{
+            AditGroupId = $AditGroupId
+            Notice = $Notice
+        }
+    }
+
+    process {
+        $RecordTime | ForEach-Object { [PSCustomObject]@{
+                TimeRecordEvent = $TimeRecordEvent
+                RecordTime = $_
+                AfterMidnight = [bool]$AfterMidnight
+            }
+        } | Edit-TimeRecord @Params -AllowReauthentication:$allowReauthentication -Quiet:$Quiet
+        $allowReauthentication = $false
+        $Completed = $true
+    }
+
+    end {
+        if ($Completed) {
+            Write-JobCanMessage 'editing completed!! 👍' -Quiet:$Quiet
+        }
+    }
+}
+
+function Remove-JobCanAttendance {
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
+    param(
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)]
+        [ValidateSet('work_start', 'work_end', 'rest_start', 'rest_end')]
+        [string] $TimeRecordEvent,
+        [Parameter(Mandatory, Position = 0, ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [ValidateNotNullOrEmpty()]
+        [datetime[]] $RecordTime,
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [switch] $AfterMidnight,
+        [switch] $Quiet
+    )
+
+    begin {
+        Write-JobCanMessage 'start removing time records.' -Quiet:$Quiet
+        if ($WhatIfPreference -and !$script:JCCredential -and !(Test-Path -LiteralPath $script:JCCredentialPath)) {
+            throw 'Set JobCan credentials with Set-JobCanAuthentication before using -WhatIf.'
+        }
+        Restore-JobCanAuthentication
+        $allowReauthentication = $null -ne $script:MySession
+        Connect-JobCanCloudAttendance -Quiet:$Quiet
+        $events = @{ work_start = '出勤'; work_end = '退勤'; rest_start = '休憩開始'; rest_end = '休憩終了' }
+        $batch = @{ Completed = $false; Skipped = $false }
+    }
+    process {
+        $RecordTime | ForEach-Object {
+            $stamp = ConvertTo-AttendanceEditDateTime -RecordTime $_ -AfterMidnight:$AfterMidnight
+            $date = [datetime]::new($stamp.Year, $stamp.Month, $stamp.Day)
+            $time = $stamp.Time.Insert(2, ':')
+            $target = '{0} {1} {2}' -f $TimeRecordEvent, $date.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture), $time
+            $uri = 'https://ssl.jobcan.jp/employee/adit/modify/?year={0}&month={1}&day={2}' -f $stamp.Year, $stamp.Month, $stamp.Day
+            $content = Get-AttendancePage -Uri $uri -AllowReauthentication:$allowReauthentication -Quiet:$Quiet
+            $allowReauthentication = $false
+            try {
+                $body = Get-RemovalRequestBody -Content $content -Date $date -Time $time -Event $events[$TimeRecordEvent]
+            }
+            catch {
+                throw "Cannot identify a single removable time record. $target"
+            }
+            if (!$PSCmdlet.ShouldProcess($target, 'Remove time record')) {
+                $batch.Skipped = $true
+                return
+            }
+
+            $request = @{
+                Method = 'Post'
+                Uri = 'https://ssl.jobcan.jp/employee/adit/delete/'
+                WebSession = $script:MySession
+                MaximumRedirection = 0
+                Body = $body
+            }
+            $failure = "Could not confirm removal of $target. Check history before retrying."
+            $result = Invoke-AttendanceSubmission -Request $request -FailureMessage $failure -PassThru
+            try {
+                $confirmed = Test-RemovalResult -Result $result -Body $body -Time $time
+            }
+            catch {
+                throw $failure
+            }
+            if (!$confirmed) {
+                throw $failure
+            }
+            Write-JobCanMessage "Succeed to remove time record. $target" -Quiet:$Quiet
+            $batch.Completed = $true
+        }
+    }
+    end {
+        if ($batch.Completed -and !$batch.Skipped) {
+            Write-JobCanMessage 'removal completed!! 👍' -Quiet:$Quiet
+        }
+    }
+}
+
+function Get-JobCanAttendance {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject[]])]
+    param (
+        [Parameter(
+            Position = 0,
+            ValueFromPipeline
+        )]
+        [DateTime]
+        $Date,
+        [switch] $Quiet
+    )
+
+    begin {
+        Write-JobCanMessage 'try to get attendances.' -Quiet:$Quiet
+        Restore-JobCanAuthentication
+        $allowReauthentication = $null -ne $script:MySession
+        Connect-JobCanCloudAttendance -Quiet:$Quiet
+        if (-not $Date) {
+            $Date = Get-Date
+        }
+    }
+
+    process {
+        $Records = Get-AttendanceRecord -Date $Date -AllowReauthentication:$allowReauthentication -Quiet:$Quiet
+        $allowReauthentication = $false
+        $Result = @()
+        $Records.Keys | Sort-Object | ForEach-Object {
+            $Result += [PSCustomObject]@{
+                Date = $_.ToString('yyyy-MM-dd')
+                Start = $Records[$_].Start
+                End = $Records[$_].End
+                Status = $Records[$_].Status
+            }
+        } -End { $Result }
+    }
+}
+
+# NOTE: Utility functions.
+
+function Get-DaysInMonth {
+    [CmdletBinding()]
+    param(
+        [Parameter(
+            Position = 0,
+            ValueFromPipeline
+        )]
+        [ValidateNotNull()]
+        [datetime]
+        $Date = (Get-Date),
+        [Parameter()]
+        [ValidateNotNull()]
+        [datetime[]]$ExcludeDates = @(),
+        [Parameter()]
+        [ValidateNotNull()]
+        [int[]]$ExcludeWeekDays = @(0, 6),
+        [Parameter()]
+        [ValidateNotNull()]
+        [System.Globalization.Calendar]$Calendar = [System.Globalization.CultureInfo]::InvariantCulture.Calendar
+    )
+    process {
+        $daysInMonth = $Calendar.GetDaysInMonth($Date.Year, $Date.Month)
+        1..$daysInMonth | ForEach-Object {
+            [datetime]::new($Date.Year, $Date.Month, $_)
+        } | Where-Object {
+            ($_.Date -notin $ExcludeDates) -and ($_.DayOfWeek -notin $ExcludeWeekDays)
+        }
+    }
+}
+
+#pragma warning disable PSUseShouldProcessForStateChangingFunctions
+function New-JobCanAttendanceRecord {
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'No state changing operation.')]
+    param (
+        [Parameter(Mandatory,
+            ValueFromPipelineByPropertyName)]
+        [ValidateSet('work_start', 'work_end', 'rest_start', 'rest_end')]
+        [string]
+        $TimeRecordEvent,
+        [Parameter(Mandatory,
+            Position = 0,
+            ValueFromPipeline,
+            ValueFromPipelineByPropertyName
+        )]
+        [ValidateNotNull()]
+        [datetime]
+        $Date,
+        [Parameter(
+            ValueFromPipelineByPropertyName
+        )]
+        [ValidateNotNull()]
+        [int]
+        $Hour,
+        [Parameter(
+            ValueFromPipelineByPropertyName
+        )]
+        [ValidateNotNull()]
+        [int]
+        $Minute,
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [switch]
+        $AfterMidnight
+    )
+    process {
+        # NOTE: use redundant syntax to support Windows PowerShell.
+        $h = if ($Hour -ne $null) { $Hour } else { $Date.Hour }
+        $m = if ($Minute -ne $null) { $Minute } else { $Date.Minute }
+        [PSCustomObject]@{
+            TimeRecordEvent = $TimeRecordEvent
+            RecordTime = Get-Date -Date $Date -Hour $h -Minute $m -Second 0
+            AfterMidnight = [bool]$AfterMidnight
+        }
+    }
+}
+#pragma warning restore PSUseShouldProcessForStateChangingFunctions
