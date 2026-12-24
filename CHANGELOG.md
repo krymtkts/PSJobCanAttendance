@@ -6,6 +6,7 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Added
 
+- Remove individual punches with `Remove-JobCanAttendance`. Preview the target with `-WhatIf`.
 - Omit `-AditGroupId` for work and break punches and attendance edits when JobCan offers a single group.
 - Show the submitted group ID in success messages for punches and attendance edits.
 
@@ -16,6 +17,7 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Fixed
 
+- Ignore deleted attendance edits when checking whether you can punch in, out or take a break.
 - Ignore tag-like text in HTML attributes when reading punch history. Stop before punching if the history contains more than one table or an unrecognized empty state.
 - Ignore commented inputs and handle `>` inside quoted attributes when reading form fields.
 - Ignore markup inside quoted attributes on attendance sheets and read dates only from links.

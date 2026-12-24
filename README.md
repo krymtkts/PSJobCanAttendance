@@ -93,6 +93,27 @@ $ThisMonth | Get-DaysInMonth -ExcludeDates $Holidays | ForEach-Object {
 勤務が日付をまたいだ後の打刻を前日の勤務に付けるには、`-AfterMidnight` を指定します。
 一括編集では、`New-JobCanAttendanceRecord -AfterMidnight` で打刻ごとに指定できます。
 
+### 打刻実績の削除
+
+`Remove-JobCanAttendance` は勤務日、時刻（分単位）、打刻区分が一致する打刻を削除します。
+まず `-WhatIf` で対象を確認してください。ログインして打刻履歴を取得しますが、削除は送信しません。
+
+```powershell
+$time = Get-Date '2025-01-15 18:00'
+$time | Remove-JobCanAttendance -TimeRecordEvent work_end -WhatIf
+
+# 表示された勤務日・時刻・区分を確認し、削除する場合だけ実行します
+$time | Remove-JobCanAttendance -TimeRecordEvent work_end
+```
+
+打刻区分は `work_start`、`work_end`、`rest_start`、`rest_end` から選びます。
+前日の勤務に属する深夜の打刻には、打刻修正と同じく `-AfterMidnight` を指定します。
+削除対象を 1 件に絞れない場合や、削除操作がない場合は停止します。申請の取り下げには対応していません。
+
+既定では削除前に確認を求めます。`-Quiet` を指定しても確認は残ります。`-Confirm:$false` で確認を省略できます。
+複数の打刻を指定した場合、エラーが発生した時点で処理を終了します。削除済みの打刻は元に戻りません。
+結果を確認できない場合は、再実行する前にジョブカンの打刻修正画面を確認してください。
+
 ### 出退勤の二重打刻防止
 
 通常の出勤と退勤は、実行環境の当日に対応する打刻修正画面の履歴で判定します。
@@ -146,7 +167,3 @@ HTTP 200 だけでは打刻や修正が受理されたかどうかは分かり�
 # 接続情報の初期化
 Clear-JobCanAuthentication
 ```
-
-## やろうとしていること
-
-- 実績の削除
