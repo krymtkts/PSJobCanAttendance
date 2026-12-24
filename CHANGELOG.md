@@ -4,6 +4,11 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### Added
+
+- Omit `-AditGroupId` for work and break punches and attendance edits when JobCan offers a single group.
+- Show the submitted group ID in success messages for punches and attendance edits.
+
 ### Changed
 
 - Use a shared HTML parser for attendance sheets, punch history, sign-in, punches, and attendance edits.

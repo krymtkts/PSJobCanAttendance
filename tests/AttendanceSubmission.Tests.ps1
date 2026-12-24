@@ -105,6 +105,7 @@ Describe 'Attendance submission results' {
             }
             $completed = @($output -match 'began work!!|editing completed!!').Count
             $sent = @($output -like 'Succeed to send time record.*').Count
+            @($output -like '* AditGroupId=1').Count | Should -Be $sent
             if ($Response -eq 'confirmed') {
                 $failure | Should -BeNullOrEmpty
                 $expected = if ($Case -eq 'punch') {

@@ -1184,6 +1184,60 @@ function Invoke-AttendanceSubmission {
     }
 }
 
+function Get-AttendanceGroupId {
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Content,
+        [switch] $Edit
+    )
+
+    try {
+        $id = 'adit_group_id'
+        if ($Edit) {
+            $id = 'group_id_value'
+            $Content = (Find-HtmlRegion -Content $Content -Tag form -Id modifyForm -RequireUnique).Inner
+        }
+        $select = Find-HtmlRegion -Content $Content -Tag select -Id $id -RequireUnique
+    }
+    catch {
+        throw 'Cannot identify the attendance group selector. Specify -AditGroupId.'
+    }
+
+    $failure = 'Cannot determine a single attendance group. Specify -AditGroupId.'
+    $opening = $select.Tokens[$select.First - 1].Value
+    if ($Edit -and (Get-HtmlAttribute $opening name) -cne 'group_id') {
+        throw $failure
+    }
+    $option = $null
+    $script:HtmlTag.Matches($select.Inner) | ForEach-Object {
+        $name = $_.Groups['tag'].Value
+        if ($name -in 'select', 'optgroup') {
+            throw $failure
+        }
+        if ($name -eq 'option' -and !$_.Groups['end'].Length) {
+            if ($option) {
+                throw $failure
+            }
+            $option = $_.Value
+        }
+    }
+    if (!$option) {
+        throw $failure
+    }
+    $opening, $option | ForEach-Object {
+        if (($_ -replace $script:HtmlAttribute, ' ') -match '\sdisabled(?=[\s/>])' -or
+            $null -ne (Get-HtmlAttribute $_ disabled)) {
+            throw $failure
+        }
+    }
+    $value = Get-HtmlAttribute $option value
+    if ([string]::IsNullOrWhiteSpace($value)) {
+        throw $failure
+    }
+    return $value
+}
+
 function Send-TimeRecord {
     [CmdletBinding()]
     param (
@@ -1191,7 +1245,7 @@ function Send-TimeRecord {
         [ValidateSet('work_start', 'work_end', 'rest_start', 'rest_end')]
         $TimeRecordEvent,
         [Parameter(Mandatory)]
-        [ValidateNotNullOrEmpty()]
+        [AllowEmptyString()]
         [string]
         $AditGroupId,
         [Parameter()]
@@ -1209,6 +1263,9 @@ function Send-TimeRecord {
         $page = Get-HtmlForm -Content $content
         $fields = Get-HtmlFieldValue -Inputs $page.Inputs -Names token -Description 'punch token'
         $Token = $fields.token
+        if (!$AditGroupId) {
+            $AditGroupId = Get-AttendanceGroupId -Content $content
+        }
 
         $TimeRecorder = 'https://ssl.jobcan.jp/employee/index/adit'
 
@@ -1228,7 +1285,7 @@ function Send-TimeRecord {
         }
         $failureMessage = "Could not confirm $TimeRecordEvent. Check your attendance before retrying."
         Invoke-AttendanceSubmission -Request $LoginParams -FailureMessage $failureMessage
-        Write-JobCanMessage "Succeed to send time record. $TimeRecordEvent $(Get-DateForDisplay)" -Quiet:$Quiet
+        Write-JobCanMessage "Succeed to send time record. $TimeRecordEvent $(Get-DateForDisplay) AditGroupId=$($Body.adit_group_id)" -Quiet:$Quiet
     }
 }
 
@@ -1359,7 +1416,7 @@ function Edit-TimeRecord {
         [ValidateSet('work_start', 'work_end', 'rest_start', 'rest_end')]
         $TimeRecordEvent,
         [Parameter(Mandatory)]
-        [ValidateNotNullOrEmpty()]
+        [AllowEmptyString()]
         [string]
         $AditGroupId,
         [Parameter(Mandatory,
@@ -1383,6 +1440,9 @@ function Edit-TimeRecord {
         $ModifyPage = 'https://ssl.jobcan.jp/employee/adit/modify/'
         $content = Get-AttendancePage -Uri $ModifyPage -AllowReauthentication:$AllowReauthentication -Quiet:$Quiet
         $fields = Get-AttendanceEditForm -Content $content
+        if (!$AditGroupId) {
+            $AditGroupId = Get-AttendanceGroupId -Content $content -Edit
+        }
     }
 
     process {
@@ -1403,14 +1463,14 @@ function Edit-TimeRecord {
         }
         $failureMessage = "Could not confirm $TimeRecordEvent at $($RecordTime.ToString('yyyy-MM-dd HH:mm')). Check the edit history before retrying."
         Invoke-AttendanceSubmission -Request $RecordParams -FailureMessage $failureMessage
-        Write-JobCanMessage "Succeed to send time record. $TimeRecordEvent $($Body.year)-$($Body.month)-$($Body.day) $($Body.time)" -Quiet:$Quiet
+        Write-JobCanMessage "Succeed to send time record. $TimeRecordEvent $($Body.year)-$($Body.month)-$($Body.day) $($Body.time) AditGroupId=$($Body.group_id)" -Quiet:$Quiet
     }
 }
 
 function Send-JobCanBeginningWork {
     [CmdletBinding()]
     param (
-        [Parameter(Mandatory)]
+        [Parameter()]
         [ValidateNotNullOrEmpty()]
         [string]
         $AditGroupId,
@@ -1443,7 +1503,7 @@ function Send-JobCanBeginningWork {
 function Send-JobCanFinishingWork {
     [CmdletBinding()]
     param (
-        [Parameter(Mandatory)]
+        [Parameter()]
         [ValidateNotNullOrEmpty()]
         [string]
         $AditGroupId,
@@ -1476,7 +1536,7 @@ function Send-JobCanFinishingWork {
 function Send-JobCanBeginningRest {
     [CmdletBinding()]
     param (
-        [Parameter(Mandatory)]
+        [Parameter()]
         [ValidateNotNullOrEmpty()]
         [string]
         $AditGroupId,
@@ -1509,7 +1569,7 @@ function Send-JobCanBeginningRest {
 function Send-JobCanFinishingRest {
     [CmdletBinding()]
     param (
-        [Parameter(Mandatory)]
+        [Parameter()]
         [ValidateNotNullOrEmpty()]
         [string]
         $AditGroupId,
@@ -1546,7 +1606,7 @@ function Edit-JobCanAttendance {
             ValueFromPipelineByPropertyName)]
         [ValidateSet('work_start', 'work_end', 'rest_start', 'rest_end')]
         $TimeRecordEvent,
-        [Parameter(Mandatory)]
+        [Parameter()]
         [ValidateNotNullOrEmpty()]
         [string]
         $AditGroupId,

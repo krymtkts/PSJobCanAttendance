@@ -59,9 +59,10 @@ Get-JobCanAttendance
 Get-JobCanAttendance -Date '2022-08-01'
 7,8 | % {Get-Date -Month $_} | Get-JobCanAttendance
 
-# 出勤します
-Send-JobCanBeginningWork -AditGroupId 10
-# 退勤します
+# 打刻グループが 1 つの場合は、出退勤・休憩・打刻修正で -AditGroupId を省略できます
+# グループを特定できない場合は送信せずに停止します。-AditGroupId で指定してください
+Send-JobCanBeginningWork
+# 複数のグループがある場合は ID を指定して退勤します
 Send-JobCanFinishingWork -AditGroupId 10
 # 出勤・退勤共に二重打刻の防止機能があります
 
@@ -130,6 +131,8 @@ Get-JobCanAttendance -Quiet
 Get-JobCanAttendance -Quiet -Verbose
 ```
 
+打刻・打刻修正の成功メッセージには、送信したグループ ID が `AditGroupId=10` の形式で表示されます。
+
 上の一括修正例でも、`-Verbose` を指定すると処理の種類、HTTP メソッド、応答コードを表示します。
 HTTP 200 だけでは打刻や修正が受理されたかどうかは分かりません。
 
@@ -147,4 +150,3 @@ Clear-JobCanAuthentication
 ## やろうとしていること
 
 - 実績の削除
-- グループが 1 つの場合に group_id の入力をなくす
