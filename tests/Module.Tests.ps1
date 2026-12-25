@@ -46,4 +46,25 @@ Describe 'Module layout' {
             $_.ScriptBlock.File.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) | Should -BeTrue
         }
     }
+
+    It 'parses attendance and punch rows after importing from a different directory' {
+        $copy = Join-Path $TestDrive 'PSJobCanAttendance'
+        Copy-Item -LiteralPath $module.ModuleBase -Destination $copy -Recurse
+        $parse = {
+            $table = Get-AttendanceTable '<table><tr><th>Date</th></tr></table>'
+            $table[0].Cells[0]
+            $html = '<div id="logs-table"><table>' +
+                '<tr><th>打刻区分</th><th>時刻</th><th>修正・削除・取下げ</th></tr>' +
+                '<tr><td>出勤</td><td>08:00</td><td></td></tr></table></div>'
+            (Get-PunchHistoryRow -Content $html -IncludeActions).Time
+        }
+        (& $module $parse) -join ',' | Should -BeExactly 'Date,08:00'
+        $other = Import-Module (Join-Path $copy 'PSJobCanAttendance.psd1') -Force -PassThru -Scope Local
+        try {
+            (& $other $parse) -join ',' | Should -BeExactly 'Date,08:00'
+        }
+        finally {
+            Remove-Module $other
+        }
+    }
 }

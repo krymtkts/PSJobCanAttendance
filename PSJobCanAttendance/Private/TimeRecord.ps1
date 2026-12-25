@@ -335,14 +335,15 @@ function Edit-TimeRecord {
 function Assert-UniquePunchForm {
     param(
         [Parameter(Mandatory)]
-        [PunchHistoryRow[]] $Rows
+        [AllowEmptyString()]
+        [string[]] $Actions
     )
 
     # NOTE: Remark forms can repeat the punch ID. Only inspect the action column.
     $forms = [Collections.Generic.HashSet[string]]::new()
     $punches = [Collections.Generic.HashSet[string]]::new()
-    $Rows | ForEach-Object {
-        $script:HtmlFormTag.Matches($_.Actions) | ForEach-Object {
+    $Actions | ForEach-Object {
+        $script:HtmlFormTag.Matches($_) | ForEach-Object {
             $tag = $_.Value
             $name = $_.Groups['tag'].Value
             if ($name -eq 'form' -and !$_.Groups['end'].Length) {
