@@ -12,7 +12,7 @@
     RootModule = 'PSJobCanAttendance.psm1'
 
     # Version number of this module.
-    ModuleVersion = '1.3.0'
+    ModuleVersion = '1.4.0'
 
     # Supported PSEditions
     CompatiblePSEditions = @(
@@ -125,6 +125,28 @@
 
             # ReleaseNotes of this module
             ReleaseNotes = @'
+## [1.4.0] - 2026-12-25
+
+### Added
+
+- Remove individual punches with `Remove-JobCanAttendance`. Preview the target with `-WhatIf`.
+- Omit `-AditGroupId` for work and break punches and attendance edits when JobCan offers a single group.
+- Show the submitted group ID in success messages for punches and attendance edits.
+
+### Changed
+
+- Use a shared HTML parser for attendance sheets, punch history, sign-in, punches, and attendance edits.
+- Stop reading attendance sheets if a table is incomplete, even after a valid attendance table.
+
+### Fixed
+
+- Fix attendance sheet and punch history parsing after importing the module from another directory in the same session.
+- Export `Send-JobCanBeginningRest` and `Send-JobCanFinishingRest` after module import.
+- Ignore deleted attendance edits when checking whether you can punch in, out or take a break.
+- Ignore tag-like text in HTML attributes when reading punch history. Stop before punching if the history contains more than one table or an unrecognized empty state.
+- Ignore commented inputs and handle `>` inside quoted attributes when reading form fields.
+- Ignore markup inside quoted attributes on attendance sheets and read dates only from links.
+
 ## [1.3.0] - 2026-12-23
 
 ### Added
@@ -160,13 +182,6 @@
 
 - Use 30-hour notation for clock-outs and breaks before 06:00.
 - Accept `Hour` and `Minute` from pipeline input in `New-JobCanAttendanceRecord`.
-
-## [1.1.0] - 2024-12-21
-
-### Added
-
-- Support Windows PowerShell 5.1.
-- Add commands to list dates in a month and create attendance records for batch edits.
 
 Full CHANGELOG: https://github.com/krymtkts/PSJobCanAttendance/blob/main/CHANGELOG.md
 '@
