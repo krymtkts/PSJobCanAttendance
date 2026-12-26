@@ -2,6 +2,9 @@
 
 [![PowerShell Gallery](https://img.shields.io/powershellgallery/v/PSJobCanAttendance)](https://www.powershellgallery.com/packages/PSJobCanAttendance)
 [![PowerShell Gallery](https://img.shields.io/powershellgallery/dt/PSJobCanAttendance)](https://www.powershellgallery.com/packages/PSJobCanAttendance)
+![CI status](https://github.com/krymtkts/PSJobCanAttendance/actions/workflows/ci.yml/badge.svg)
+![Top Language](https://img.shields.io/github/languages/top/krymtkts/PSJobCanAttendance?color=%23b845fc)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/krymtkts/PSJobCanAttendance/blob/main/LICENSE)
 
 PSJobCanAttendance は、ジョブカン勤怠管理を CLI で操作するための PowerShell module です。
 
