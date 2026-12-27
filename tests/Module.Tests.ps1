@@ -16,6 +16,7 @@ Describe 'Module layout' {
             'Get-DaysInWeek'
             'Get-JobCanAttendance'
             'New-JobCanAttendanceRecord'
+            'New-JobCanAttendanceRestRecord'
             'Remove-JobCanAttendance'
             'Send-JobCanBeginningRest'
             'Send-JobCanBeginningWork'

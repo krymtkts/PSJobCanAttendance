@@ -112,6 +112,80 @@ Describe 'New-JobCanAttendanceRecord' {
     }
 }
 
+Describe 'New-JobCanAttendanceRestRecord' {
+    It 'returns a start and end in input order for each range' {
+        $records = @(
+            @{ Start = '2026-12-01 04:00'; End = '2026-12-01 07:30' }
+            @{ Start = '2026-12-02 10:15'; End = '2026-12-02 11:45' }
+        ) | New-JobCanAttendanceRestRecord
+
+        $records.TimeRecordEvent | Should -Be @('rest_start', 'rest_end', 'rest_start', 'rest_end')
+        $records.RecordTime | Should -Be ([datetime[]]@(
+            '2026-12-01 04:00', '2026-12-01 07:30', '2026-12-02 10:15', '2026-12-02 11:45'
+        ))
+        $records.AfterMidnight | Should -Be @($false, $false, $false, $false)
+    }
+
+    It 'adds the same duration to each start time' {
+        $records = '2026-12-01 04:00', '2026-12-02 10:15' |
+            New-JobCanAttendanceRestRecord -DurationMinutes 60
+
+        $records.RecordTime | Should -Be ([datetime[]]@(
+            '2026-12-01 04:00', '2026-12-01 05:00', '2026-12-02 10:15', '2026-12-02 11:15'
+        ))
+    }
+
+    It 'sets the lunch start time before adding the duration for each working day' {
+        $records = [datetime]'2026-12-01' | Get-DaysInWeek -Week 1 |
+            New-JobCanAttendanceRestRecord -Hour 12 -Minute 0 -DurationMinutes 60
+
+        $records.Count | Should -Be 8
+        $records[0].RecordTime | Should -Be ([datetime]'2026-12-01 12:00')
+        $records[-1].RecordTime | Should -Be ([datetime]'2026-12-04 13:00')
+    }
+
+    It 'assigns only the end to the previous workday when a break crosses midnight' {
+        $range = @{ Start = '2026-12-31 23:30'; End = '2027-01-01 00:30' }
+        $explicit = $range | New-JobCanAttendanceRestRecord
+        $calculated = $range.Start | New-JobCanAttendanceRestRecord -DurationMinutes 60
+
+        foreach ($pair in $explicit, $calculated) {
+            $pair.TimeRecordEvent | Should -Be @('rest_start', 'rest_end')
+            $pair.RecordTime | Should -Be ([datetime[]]@($range.Start, $range.End))
+            $pair.AfterMidnight | Should -Be @($false, $true)
+        }
+    }
+
+    It 'keeps both punches on the previous workday when requested' {
+        $records = '2026-12-01 04:00' | New-JobCanAttendanceRestRecord -DurationMinutes 30 -AfterMidnight
+
+        $records.RecordTime | Should -Be ([datetime[]]@('2026-12-01 04:00', '2026-12-01 04:30'))
+        $records.AfterMidnight | Should -Be @($true, $true)
+    }
+
+    It 'rejects <Reason> before emitting either punch' -TestCases @(
+        @{ Reason = 'a missing start'; Range = @{ End = '2026-12-01 12:00' } }
+        @{ Reason = 'a missing end'; Range = @{ Start = '2026-12-01 12:00' } }
+        @{ Reason = 'an invalid date'; Range = @{ Start = 'invalid'; End = '2026-12-01 13:00' } }
+        @{ Reason = 'a reversed range'; Range = @{ Start = '2026-12-01 12:00'; End = '2026-12-01 11:00' } }
+        @{ Reason = 'the same punch minute'; Range = @{ Start = '2026-12-01 12:00:01.100'; End = '2026-12-01 12:00:59.900' } }
+        @{ Reason = 'a second midnight'; Range = @{ Start = '2026-12-01 23:30'; End = '2026-12-03 00:00' } }
+    ) {
+        $output = [Collections.Generic.List[object]]::new()
+        { $Range | New-JobCanAttendanceRestRecord | ForEach-Object { $output.Add($_) } } | Should -Throw
+        $output.Count | Should -Be 0
+    }
+
+    It 'rejects <Minutes> minutes' -TestCases @(@{ Minutes = 0 }, @{ Minutes = -1 }) {
+        { New-JobCanAttendanceRestRecord -Start '2026-12-01' -DurationMinutes $Minutes } | Should -Throw
+    }
+
+    It 'rejects a break beyond the previous workday when AfterMidnight is set' {
+        { '2026-12-01 23:30' | New-JobCanAttendanceRestRecord -AfterMidnight -DurationMinutes 30 } |
+            Should -Throw '*48-hour*'
+    }
+}
+
 Describe 'ConvertTo-AttendanceEditDateTime' {
     It 'keeps an early-morning time on the same day by default' {
         InModuleScope PSJobCanAttendance {
