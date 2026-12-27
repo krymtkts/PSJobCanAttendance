@@ -85,6 +85,7 @@
         'Remove-JobCanAttendance'
         'Get-JobCanAttendance'
         'Get-DaysInMonth'
+        'Get-DaysInWeek'
         'New-JobCanAttendanceRecord'
     )
 

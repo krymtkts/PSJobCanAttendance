@@ -387,6 +387,48 @@ function Get-DaysInMonth {
     }
 }
 
+function Get-DaysInWeek {
+    [CmdletBinding()]
+    param(
+        [Parameter(
+            Position = 0,
+            ValueFromPipeline
+        )]
+        [ValidateNotNull()]
+        [datetime]
+        $Date = (Get-Date),
+        [Parameter(Mandatory)]
+        [ValidateRange(1, 6)]
+        [int]$Week,
+        [Parameter()]
+        [switch]$StartOnMonday,
+        [Parameter()]
+        [ValidateNotNull()]
+        [datetime[]]$ExcludeDates = @(),
+        [Parameter()]
+        [ValidateNotNull()]
+        [int[]]$ExcludeWeekDays = @(0, 6),
+        [Parameter()]
+        [ValidateNotNull()]
+        [System.Globalization.Calendar]$Calendar = [System.Globalization.CultureInfo]::InvariantCulture.Calendar
+    )
+    process {
+        $firstOfMonth = [datetime]::new($Date.Year, $Date.Month, 1)
+        $weekStart = if ($StartOnMonday) { [DayOfWeek]::Monday } else { [DayOfWeek]::Sunday }
+        $offset = ([int]$firstOfMonth.DayOfWeek - [int]$weekStart + 7) % 7
+        $daysInMonth = $Calendar.GetDaysInMonth($Date.Year, $Date.Month)
+        $lastWeek = [math]::Ceiling(($offset + $daysInMonth) / 7)
+        if ($Week -gt $lastWeek) {
+            $month = $firstOfMonth.ToString('yyyy-MM', [cultureinfo]::InvariantCulture)
+            throw "Week $Week is out of range for $month. With weeks starting on $weekStart, the last week is $lastWeek."
+        }
+
+        $firstDay = 1 - $offset + 7 * ($Week - 1)
+        Get-DaysInMonth -Date $Date -ExcludeDates $ExcludeDates -ExcludeWeekDays $ExcludeWeekDays -Calendar $Calendar |
+            Where-Object { $_.Day -ge $firstDay -and $_.Day -lt ($firstDay + 7) }
+    }
+}
+
 #pragma warning disable PSUseShouldProcessForStateChangingFunctions
 function New-JobCanAttendanceRecord {
     [CmdletBinding()]
