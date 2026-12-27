@@ -18,6 +18,73 @@ Describe 'Get-DaysInMonth' {
     }
 }
 
+Describe 'Get-DaysInWeek' {
+    It 'splits a Sunday-based week at the monthly cutoff for each pipeline input' {
+        $months = [datetime]::new(2026, 11, 15), [datetime]::new(2026, 12, 15)
+        $days = $months | Get-DaysInWeek -Week 1
+
+        $expected = @(
+            2..6 | ForEach-Object { [datetime]::new(2026, 11, $_) }
+            1..4 | ForEach-Object { [datetime]::new(2026, 12, $_) }
+        )
+        $days | Should -Be $expected
+        Get-DaysInWeek -Date $months[0] -Week 5 | Should -Be ([datetime]::new(2026, 11, 30))
+    }
+
+    It 'rejects week <Week> when <Month> ends in week <LastWeek> with weeks starting on <Start>' -TestCases @(
+        @{ Month = '2026-11'; Week = 6; LastWeek = 5; Start = 'Sunday' }
+        @{ Month = '2021-02'; Week = 5; LastWeek = 4; Start = 'Monday' }
+    ) {
+        $date = [datetime]::ParseExact($Month, 'yyyy-MM', [cultureinfo]::InvariantCulture)
+        { $date | Get-DaysInWeek -Week $Week -StartOnMonday:($Start -eq 'Monday') } |
+            Should -Throw "*Week $Week*$Month*$Start*$LastWeek*"
+    }
+
+    It 'counts a Sunday-only first week even when Sunday is excluded' {
+        $month = [datetime]::new(2026, 11, 1)
+
+        $month | Get-DaysInWeek -Week 1 -StartOnMonday | Should -BeNullOrEmpty
+        $month | Get-DaysInWeek -Week 1 -StartOnMonday -ExcludeWeekDays @() | Should -Be $month
+        $month | Get-DaysInWeek -Week 6 -StartOnMonday | Should -Be ([datetime]::new(2026, 11, 30))
+    }
+
+    It 'moves the week boundary from Sunday to Monday when weekends are included' {
+        $month = [datetime]::new(2026, 12, 1)
+        $sunday = $month | Get-DaysInWeek -Week 2 -ExcludeWeekDays @()
+        $monday = $month | Get-DaysInWeek -Week 2 -ExcludeWeekDays @() -StartOnMonday
+
+        $sunday.Day | Should -Be (6..12)
+        $monday.Day | Should -Be (7..13)
+    }
+
+    It 'excludes holidays and custom weekdays without shifting the week' {
+        $month = [datetime]::new(2026, 12, 1)
+        $days = $month | Get-DaysInWeek -Week 2 -ExcludeDates $month.AddDays(7) -ExcludeWeekDays 0, 3
+
+        $days.Day | Should -Be @(7, 10, 11, 12)
+    }
+
+    It 'reproduces the dates of a leap month in order with StartOnMonday=<Monday>' -TestCases @(
+        @{ Monday = $false }
+        @{ Monday = $true }
+    ) {
+        $month = [datetime]::new(2024, 2, 1)
+        $holiday = [datetime]::new(2024, 2, 12)
+        $days = foreach ($week in 1..5) {
+            $month | Get-DaysInWeek -Week $week -StartOnMonday:$Monday -ExcludeDates $holiday
+        }
+
+        $days | Should -Be @($month | Get-DaysInMonth -ExcludeDates $holiday)
+    }
+
+    It 'rejects week <Week> outside the supported range' -TestCases @(
+        @{ Week = 0 }
+        @{ Week = 7 }
+    ) {
+        { Get-DaysInWeek -Week $Week } | Should -Throw
+    }
+}
+
 Describe 'New-JobCanAttendanceRecord' {
     It 'uses the input hour and minute when they are omitted and clears seconds' {
         $date = [datetime]::new(2024, 2, 1, 8, 15, 23)
