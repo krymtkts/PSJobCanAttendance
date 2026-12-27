@@ -4,6 +4,11 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### Added
+
+- Select dates by week of the month with `Get-DaysInWeek`. Weeks start on Sunday by default or on Monday with `-StartOnMonday`.
+- Generate paired break punches with `New-JobCanAttendanceRestRecord`. Specify an end time or use `-DurationMinutes`.
+
 ## [1.4.0] - 2026-12-25
 
 ### Added
