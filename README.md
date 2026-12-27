@@ -83,8 +83,7 @@ $Holidays = @(
 # 出勤と休憩を記録します
 $ThisMonth | Get-DaysInMonth -ExcludeDates $Holidays | ForEach-Object {
     $_ | New-JobCanAttendanceRecord -TimeRecordEvent work_start -Hour 8 -Minute 0
-    $_ | New-JobCanAttendanceRecord -TimeRecordEvent rest_start -Hour 12 -Minute 0
-    $_ | New-JobCanAttendanceRecord -TimeRecordEvent rest_end -Hour 13 -Minute 0
+    $_ | New-JobCanAttendanceRestRecord -Hour 12 -Minute 0 -DurationMinutes 60
 } | Edit-JobCanAttendance -AditGroupId 10 -Verbose
 
 # 退勤は週ごとに登録します
@@ -99,7 +98,21 @@ $ThisMonth | Get-DaysInWeek -Week 2 -ExcludeDates $Holidays |
 Get-Date '2026-11-01' | Get-DaysInWeek -Week 5
 Get-Date '2026-11-01' | Get-DaysInWeek -Week 6 -StartOnMonday
 
+# 休憩時間が日によって異なる場合は、開始と終了を 1 組ずつ指定します
+@(
+    @{ Start = '2026-12-01 04:00'; End = '2026-12-01 07:30' }
+    @{ Start = '2026-12-02 10:15'; End = '2026-12-02 11:45' }
+) | New-JobCanAttendanceRestRecord | Edit-JobCanAttendance -Verbose
+
+# 休憩時間が同じ場合は、開始日時を並べて休憩の長さを分単位で指定します
+# 12 月 30 日は 12:00 から 13:00 まで、31 日は 13:00 から 14:00 までの昼休みを登録します
+@(
+    '2026-12-30 12:00'
+    '2026-12-31 13:00'
+) | New-JobCanAttendanceRestRecord -DurationMinutes 60 | Edit-JobCanAttendance -Verbose
+
 # PSJobCanAttendance はジョブカンの 48 時間表記の勤務時間に対応しています
+# 12 月 31 日の 23:30 から 60 分休憩すると、終了は同じ勤務日の 24:30 になります
 # -AfterMidnight を指定することで 2025-02-28 08:30 の退勤を 2025-02-27 32:30 として記録します
 '2025-02-28 08:30' | Get-Date | Edit-JobCanAttendance -AditGroupId 10 -TimeRecordEvent work_end -AfterMidnight
 ```
@@ -107,6 +120,8 @@ Get-Date '2026-11-01' | Get-DaysInWeek -Week 6 -StartOnMonday
 打刻修正では、既定で打刻日時と同じ日付の勤務に記録します。
 勤務が日付をまたいだ後の打刻を前日の勤務に付けるには、`-AfterMidnight` を指定します。
 一括編集では、`New-JobCanAttendanceRecord -AfterMidnight` で打刻ごとに指定できます。
+`New-JobCanAttendanceRestRecord` は休憩の開始と終了を同じ勤務日に記録します。
+休憩開始が前日の勤務に属する場合は `-AfterMidnight` を指定します。休憩終了が勤務日の 48:00 以降になるとエラーになります。
 
 ### 打刻実績の削除
 

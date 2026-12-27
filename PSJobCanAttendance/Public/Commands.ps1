@@ -475,4 +475,55 @@ function New-JobCanAttendanceRecord {
         }
     }
 }
+
+function New-JobCanAttendanceRestRecord {
+    [CmdletBinding(DefaultParameterSetName = 'Range')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'No state changing operation.')]
+    param (
+        [Parameter(Mandatory, Position = 0, ValueFromPipeline, ParameterSetName = 'Range')]
+        [ValidateNotNull()]
+        [hashtable]$Range,
+        [Parameter(Mandatory, Position = 0, ValueFromPipeline, ParameterSetName = 'Duration')]
+        [ValidateNotNull()]
+        [datetime]$Start,
+        [Parameter(Mandatory, ParameterSetName = 'Duration')]
+        [ValidateRange(1, [int]::MaxValue)]
+        [int]$DurationMinutes,
+        [Parameter(ParameterSetName = 'Duration')]
+        [ValidateRange(0, 23)]
+        [int]$Hour,
+        [Parameter(ParameterSetName = 'Duration')]
+        [ValidateRange(0, 59)]
+        [int]$Minute,
+        [Parameter()]
+        [switch]$AfterMidnight
+    )
+    process {
+        if ($PSCmdlet.ParameterSetName -eq 'Range') {
+            if (-not $Range['Start'] -or -not $Range['End']) {
+                throw 'A rest range requires both Start and End.'
+            }
+            $startTime = Get-Date -Date $Range.Start -Second 0 -Millisecond 0
+            $endTime = Get-Date -Date $Range.End -Second 0 -Millisecond 0
+            if ($endTime -le $startTime) {
+                throw 'The rest end must be later than the rest start.'
+            }
+        }
+        else {
+            $startHour = if ($PSBoundParameters.ContainsKey('Hour')) { $Hour } else { $Start.Hour }
+            $startMinute = if ($PSBoundParameters.ContainsKey('Minute')) { $Minute } else { $Start.Minute }
+            $startTime = Get-Date -Date $Start -Hour $startHour -Minute $startMinute -Second 0 -Millisecond 0
+            $endTime = $startTime.AddMinutes($DurationMinutes)
+        }
+
+        # NOTE: Both punches must fit on the same 48-hour JobCan workday.
+        $dayOffset = ($endTime.Date - $startTime.Date).Days
+        if ($dayOffset -gt 1 -or ($AfterMidnight -and $dayOffset -eq 1)) {
+            throw 'The rest end must be within the 48-hour workday.'
+        }
+        $startTime | New-JobCanAttendanceRecord -TimeRecordEvent rest_start -AfterMidnight:$AfterMidnight
+        $endTime | New-JobCanAttendanceRecord -TimeRecordEvent rest_end -AfterMidnight:($AfterMidnight -or $dayOffset -eq 1)
+    }
+}
 #pragma warning restore PSUseShouldProcessForStateChangingFunctions
