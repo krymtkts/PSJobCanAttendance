@@ -87,6 +87,18 @@ $ThisMonth | Get-DaysInMonth -ExcludeDates $Holidays | ForEach-Object {
     $_ | New-JobCanAttendanceRecord -TimeRecordEvent rest_end -Hour 13 -Minute 0
 } | Edit-JobCanAttendance -AditGroupId 10 -Verbose
 
+# 退勤は週ごとに登録します
+# 月の 1 日を含む週が第 1 週です。月をまたぐ週も指定した月の日付だけを返します
+# 12 月の第 2 週から土日と休暇の 10 日を除き、9 日、11 日、12 日、13 日の 17 時に退勤を記録します
+$ThisMonth | Get-DaysInWeek -Week 2 -ExcludeDates $Holidays |
+    New-JobCanAttendanceRecord -TimeRecordEvent work_end -Hour 17 -Minute 0 |
+    Edit-JobCanAttendance -AditGroupId 10 -Verbose
+
+# -Week には 1 から 6 を指定します。存在しない週はエラーになり、全日が除外された週は何も返しません
+# 2026 年 11 月 30 日は既定の日曜始まりでは第 5 週、月曜始まりでは第 6 週に含まれます
+Get-Date '2026-11-01' | Get-DaysInWeek -Week 5
+Get-Date '2026-11-01' | Get-DaysInWeek -Week 6 -StartOnMonday
+
 # PSJobCanAttendance はジョブカンの 48 時間表記の勤務時間に対応しています
 # -AfterMidnight を指定することで 2025-02-28 08:30 の退勤を 2025-02-27 32:30 として記録します
 '2025-02-28 08:30' | Get-Date | Edit-JobCanAttendance -AditGroupId 10 -TimeRecordEvent work_end -AfterMidnight
