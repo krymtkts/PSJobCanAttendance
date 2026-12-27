@@ -13,6 +13,7 @@ Describe 'Module layout' {
             'Clear-JobCanOtpProvider'
             'Edit-JobCanAttendance'
             'Get-DaysInMonth'
+            'Get-DaysInWeek'
             'Get-JobCanAttendance'
             'New-JobCanAttendanceRecord'
             'Remove-JobCanAttendance'
