@@ -73,7 +73,7 @@ Send-JobCanFinishingWork -AditGroupId 10
 @(12..16;20..22) | %{Get-Date "2022-09-$($_) 08:15:00+0900"} | Edit-JobCanAttendance -TimeRecordEvent work_start -AditGroupId 10
 
 # 時刻とイベントが異なる編集を一括登録できます
-# 以下は、 3 月の休んだ日(10 日 と 20 日)と土日を除外した日の出勤と休憩時間を登録する例です
+# 2024 年 12 月の土日と休暇(10 日と 30 日)を除き、出勤と休憩時間を登録します
 # 提供されている utility function を組み合わせると実装が容易になります
 $ThisMonth = Get-Date '2024-12-01'
 $Holidays = @(
