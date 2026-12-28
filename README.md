@@ -75,6 +75,7 @@ Send-JobCanFinishingWork -AditGroupId 10
 # 時刻とイベントが異なる編集を一括登録できます
 # 2024 年 12 月の土日と休暇(10 日と 30 日)を除き、出勤と休憩時間を登録します
 # 提供されている utility function を組み合わせると実装が容易になります
+# Get-DaysInMonth と Get-DaysInWeek は -ExcludeDates の時刻を無視し、年月日が一致する日を除外します
 $ThisMonth = Get-Date '2024-12-01'
 $Holidays = @(
     '2024-12-10'
