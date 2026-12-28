@@ -377,12 +377,15 @@ function Get-DaysInMonth {
         [ValidateNotNull()]
         [System.Globalization.Calendar]$Calendar = [System.Globalization.CultureInfo]::InvariantCulture.Calendar
     )
+    begin {
+        $excluded = @($ExcludeDates | ForEach-Object { $_.Date })
+    }
     process {
         $daysInMonth = $Calendar.GetDaysInMonth($Date.Year, $Date.Month)
         1..$daysInMonth | ForEach-Object {
             [datetime]::new($Date.Year, $Date.Month, $_)
         } | Where-Object {
-            ($_.Date -notin $ExcludeDates) -and ($_.DayOfWeek -notin $ExcludeWeekDays)
+            ($_.Date -notin $excluded) -and ($_.DayOfWeek -notin $ExcludeWeekDays)
         }
     }
 }
