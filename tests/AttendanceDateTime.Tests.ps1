@@ -8,6 +8,17 @@ BeforeAll {
 }
 
 Describe 'Get-DaysInMonth' {
+    It 'ignores exclusion times and duplicates across pipeline months' {
+        $months = [datetime]::new(2024, 11, 1), [datetime]::new(2024, 12, 1)
+        $holiday = [datetime]::new(2024, 12, 10)
+        $excluded = $holiday.AddHours(12), $holiday.AddHours(18)
+        $days = $months | Get-DaysInMonth -ExcludeDates $excluded -ExcludeWeekDays @()
+
+        $days | Should -Be @($months | Get-DaysInMonth -ExcludeDates $holiday -ExcludeWeekDays @())
+        $days | Should -Contain ([datetime]::new(2024, 11, 10))
+        $days | Should -Not -Contain $holiday
+    }
+
     It 'excludes weekends and the supplied date while keeping leap day' {
         $days = @([datetime]::new(2024, 2, 1) | Get-DaysInMonth -ExcludeDates ([datetime]::new(2024, 2, 12)))
 
@@ -19,6 +30,14 @@ Describe 'Get-DaysInMonth' {
 }
 
 Describe 'Get-DaysInWeek' {
+    It 'excludes the whole day when the supplied date includes a time' {
+        $month = [datetime]::new(2024, 12, 1)
+        $holiday = [datetime]::new(2024, 12, 10, 12, 0, 0)
+        $days = $month | Get-DaysInWeek -Week 2 -ExcludeDates $holiday
+
+        $days.Day | Should -Be @(9, 11, 12, 13)
+    }
+
     It 'splits a Sunday-based week at the monthly cutoff for each pipeline input' {
         $months = [datetime]::new(2026, 11, 15), [datetime]::new(2026, 12, 15)
         $days = $months | Get-DaysInWeek -Week 1
