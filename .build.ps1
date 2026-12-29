@@ -75,7 +75,12 @@ function Invoke-TestTask {
     )
 
     $container = New-PesterContainer -Path $TestsPath -Data @{ ModuleManifestPath = $ManifestPath }
-    $result = Invoke-Pester -Container $container -PassThru
+    $configuration = New-PesterConfiguration
+    $configuration.Run.Container = $container
+    $configuration.Run.PassThru = $true
+    # NOTE: This suite does not use TestRegistry, so the HKCU setup is unnecessary.
+    $configuration.TestRegistry.Enabled = $false
+    $result = Invoke-Pester -Configuration $configuration
     if ($result.Result -ne 'Passed' -or $result.TotalCount -eq 0) {
         throw 'Pester did not run and pass any tests, or the test run failed.'
     }
