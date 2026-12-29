@@ -81,11 +81,22 @@ $Holidays = @(
     '2024-12-10'
     '2024-12-30'
 ) | Get-Date
-# 出勤と休憩を記録します
+# 打刻内容を日ごとに変える場合は ForEach-Object でレコードを組み立てます
 $ThisMonth | Get-DaysInMonth -ExcludeDates $Holidays | ForEach-Object {
     $_ | New-JobCanAttendanceRecord -TimeRecordEvent work_start -Hour 8 -Minute 0
     $_ | New-JobCanAttendanceRestRecord -Hour 12 -Minute 0 -DurationMinutes 60
 } | Edit-JobCanAttendance -AditGroupId 10 -Verbose
+
+# 同じ出勤と昼休みを毎日記録する場合は、勤務日の打刻をまとめて生成できます
+# WorkStart*、WorkEnd*、Rest* は個別に省略できます。休憩は 1 回までです
+# 共通の退勤時刻を使う場合は -WorkEndHour と -WorkEndMinute も指定できます
+# 休憩終了時刻を直接指定する場合は -RestDurationMinutes の代わりに -RestEndHour と -RestEndMinute を使います
+# 翌日 03:00 の休憩終了は、勤務日からの経過時間で 27:00 と指定します
+$ThisMonth | Get-DaysInMonth -ExcludeDates $Holidays |
+    New-JobCanAttendanceWorkdayRecord `
+        -WorkStartHour 8 -WorkStartMinute 0 `
+        -RestStartHour 12 -RestStartMinute 0 -RestDurationMinutes 60 |
+        Edit-JobCanAttendance -Verbose
 
 # 退勤は週ごとに登録します
 # 月の 1 日を含む週が第 1 週です。月をまたぐ週も指定した月の日付だけを返します
@@ -117,6 +128,10 @@ Get-Date '2026-11-01' | Get-DaysInWeek -Week 6 -StartOnMonday
 # -AfterMidnight を指定することで 2025-02-28 08:30 の退勤を 2025-02-27 32:30 として記録します
 '2025-02-28 08:30' | Get-Date | Edit-JobCanAttendance -AditGroupId 10 -TimeRecordEvent work_end -AfterMidnight
 ```
+
+`New-JobCanAttendanceWorkdayRecord` では、日付を基準に 0:00 から 47:59 までの時刻を指定します。
+生成したレコードには勤務日を示す `AfterMidnight` が自動で付きます。
+時刻の時と分は両方を指定します。出勤、退勤、休憩は個別に省略でき、すべて省略するとエラーになります。
 
 打刻修正では、既定で打刻日時と同じ日付の勤務に記録します。
 勤務が日付をまたいだ後の打刻を前日の勤務に付けるには、`-AfterMidnight` を指定します。
