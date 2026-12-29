@@ -17,6 +17,7 @@ Describe 'Module layout' {
             'Get-JobCanAttendance'
             'New-JobCanAttendanceRecord'
             'New-JobCanAttendanceRestRecord'
+            'New-JobCanAttendanceWorkdayRecord'
             'Remove-JobCanAttendance'
             'Send-JobCanBeginningRest'
             'Send-JobCanBeginningWork'

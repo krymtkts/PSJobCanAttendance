@@ -115,4 +115,5 @@ function Get-DateForDisplay {
 . "$PSScriptRoot/Private/Authentication.ps1"
 . "$PSScriptRoot/Private/Attendance.ps1"
 . "$PSScriptRoot/Private/TimeRecord.ps1"
+. "$PSScriptRoot/Private/WorkdayRecord.ps1"
 . "$PSScriptRoot/Public/Commands.ps1"

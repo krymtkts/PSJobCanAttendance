@@ -8,6 +8,7 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 - Select dates by week of the month with `Get-DaysInWeek`. Weeks start on Sunday by default or on Monday with `-StartOnMonday`.
 - Generate paired break punches with `New-JobCanAttendanceRestRecord`. Specify an end time or use `-DurationMinutes`.
+- Generate workday punches with `New-JobCanAttendanceWorkdayRecord`. Start, end, and one break are optional. Use a range or `-RestDurationMinutes` for the break.
 
 ### Changed
 
