@@ -4,6 +4,8 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-29
+
 ### Added
 
 - Select dates by week of the month with `Get-DaysInWeek`. Weeks start on Sunday by default or on Monday with `-StartOnMonday`.
@@ -99,7 +101,8 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ---
 
-[Unreleased]: https://github.com/krymtkts/PSJobCanAttendance/compare/v1.4.0...main
+[Unreleased]: https://github.com/krymtkts/PSJobCanAttendance/compare/v1.5.0...main
+[1.5.0]: https://github.com/krymtkts/PSJobCanAttendance/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/krymtkts/PSJobCanAttendance/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/krymtkts/PSJobCanAttendance/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/krymtkts/PSJobCanAttendance/compare/v1.1.0...v1.2.0
