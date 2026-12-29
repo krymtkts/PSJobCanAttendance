@@ -529,4 +529,62 @@ function New-JobCanAttendanceRestRecord {
         $endTime | New-JobCanAttendanceRecord -TimeRecordEvent rest_end -AfterMidnight:($AfterMidnight -or $dayOffset -eq 1)
     }
 }
+
+function New-JobCanAttendanceWorkdayRecord {
+    [CmdletBinding(DefaultParameterSetName = 'NoRest')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'No state changing operation.')]
+    param (
+        [Parameter(Mandatory, Position = 0, ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [ValidateNotNull()]
+        [datetime]$Date,
+        [Parameter()]
+        [ValidateRange(0, 47)]
+        [int]$WorkStartHour,
+        [Parameter()]
+        [ValidateRange(0, 59)]
+        [int]$WorkStartMinute,
+        [Parameter()]
+        [ValidateRange(0, 47)]
+        [int]$WorkEndHour,
+        [Parameter()]
+        [ValidateRange(0, 59)]
+        [int]$WorkEndMinute,
+        [Parameter()]
+        [ValidateRange(0, 47)]
+        [int]$RestStartHour,
+        [Parameter()]
+        [ValidateRange(0, 59)]
+        [int]$RestStartMinute,
+        [Parameter(ParameterSetName = 'RestRange')]
+        [ValidateRange(0, 47)]
+        [int]$RestEndHour,
+        [Parameter(ParameterSetName = 'RestRange')]
+        [ValidateRange(0, 59)]
+        [int]$RestEndMinute,
+        [Parameter(ParameterSetName = 'RestDuration')]
+        # NOTE: 48 hours in minutes.
+        [ValidateRange(1, 2880)]
+        [int]$RestDurationMinutes
+    )
+    process {
+        $schedule = Resolve-JobCanAttendanceWorkdayRecord `
+            -Date $Date `
+            -ScheduleParameterSet $PSCmdlet.ParameterSetName `
+            -BoundParameters $PSBoundParameters
+
+        @(
+            if ($null -ne $schedule.WorkStartTime) {
+                $schedule.WorkStartTime | New-JobCanAttendanceRecord -TimeRecordEvent work_start -AfterMidnight:$schedule.WorkStartAfterMidnight
+            }
+            if ($null -ne $schedule.RestStartTime) {
+                @{ Start = $schedule.RestStartTime; End = $schedule.RestEndTime } |
+                    New-JobCanAttendanceRestRecord -AfterMidnight:$schedule.RestStartAfterMidnight
+            }
+            if ($null -ne $schedule.WorkEndTime) {
+                $schedule.WorkEndTime | New-JobCanAttendanceRecord -TimeRecordEvent work_end -AfterMidnight:$schedule.WorkEndAfterMidnight
+            }
+        )
+    }
+}
 #pragma warning restore PSUseShouldProcessForStateChangingFunctions
