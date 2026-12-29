@@ -128,6 +128,18 @@
 
             # ReleaseNotes of this module
             ReleaseNotes = @'
+## [1.5.0] - 2026-12-29
+
+### Added
+
+- Select dates by week of the month with `Get-DaysInWeek`. Weeks start on Sunday by default or on Monday with `-StartOnMonday`.
+- Generate paired break punches with `New-JobCanAttendanceRestRecord`. Specify an end time or use `-DurationMinutes`.
+- Generate workday punches with `New-JobCanAttendanceWorkdayRecord`. Start, end, and one break are optional. Use a range or `-RestDurationMinutes` for the break.
+
+### Changed
+
+- `Get-DaysInMonth` now ignores the time of day in `-ExcludeDates`.
+
 ## [1.4.0] - 2026-12-25
 
 ### Added
@@ -178,13 +190,6 @@
 - Allow sign-in to continue when JobCan skips the one-time password prompt.
 - Read the token and IDs from the attendance edit form. Stop before submitting if the form or its fields are missing or ambiguous.
 - Wait for JobCan to confirm a punch or edit before reporting success.
-
-## [1.2.0] - 2025-03-02
-
-### Changed
-
-- Use 30-hour notation for clock-outs and breaks before 06:00.
-- Accept `Hour` and `Minute` from pipeline input in `New-JobCanAttendanceRecord`.
 
 Full CHANGELOG: https://github.com/krymtkts/PSJobCanAttendance/blob/main/CHANGELOG.md
 '@
